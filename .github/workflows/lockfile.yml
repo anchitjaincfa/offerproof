@@ -1,0 +1,34 @@
+# The lockfile is ALWAYS tool-generated. npm ci exits rather than repair a mismatch,
+# so a hand-edited lockfile is an immediate, total CI failure.
+name: lockfile
+on: { workflow_dispatch: {} }
+permissions: { contents: write, pull-requests: write }
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: '22.x' }
+      - run: npm install --global npm@10.9.4
+      - name: Solve the manifest
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Prove it installs
+        run: npm ci
+      - name: Record the toolchain resolution that forced our TS/ESLint pins
+        run: npm ls typescript eslint typescript-eslint @typescript-eslint/parser || true
+      - name: Prove regeneration is a no-op (reproducible)
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          git diff --exit-code package-lock.json
+      - name: Open PR
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          if git diff --quiet HEAD -- package-lock.json; then echo "lockfile unchanged"; exit 0; fi
+          git config user.name  'offerproof-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          BR="generated/lockfile-${{ github.run_id }}"
+          git checkout -b "$BR"; git add package-lock.json
+          git commit -m "build: regenerate package-lock.json (npm@10.9.4, node 22.x)"
+          git push origin "$BR"
+          gh pr create --base main --head "$BR" --title "build: lockfile" --body "Tool-generated."

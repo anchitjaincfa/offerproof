@@ -1,0 +1,42 @@
+# Six INDEPENDENT jobs. Next 16's `next build` no longer runs lint, so folding
+# lint into build would silently skip it and the lane would still report green.
+name: ci-fast
+on:
+  push: { branches: [main] }
+  pull_request: {}
+  workflow_dispatch: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [lint, types, unit, build, boundaries, lock-drift]
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: '22.x', cache: npm }
+      - run: npm install --global npm@10.9.4
+      - run: npm ci
+      - name: Report resolved toolchain
+        run: node -v && npm -v && npx tsc -v
+      - name: lint
+        if: matrix.task == 'lint'
+        run: npm run lint
+      - name: types
+        if: matrix.task == 'types'
+        run: npm run typecheck
+      - name: unit
+        if: matrix.task == 'unit'
+        run: npm run test
+      - name: build
+        if: matrix.task == 'build'
+        run: npm run build
+      - name: boundaries
+        if: matrix.task == 'boundaries'
+        run: npm run boundaries
+      - name: lock-drift
+        if: matrix.task == 'lock-drift'
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          git diff --exit-code package-lock.json
