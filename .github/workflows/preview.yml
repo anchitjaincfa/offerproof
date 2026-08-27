@@ -32,6 +32,6 @@ jobs:
           grep -q 'data-smoke-sentinel' /tmp/home.html || { echo "sentinel missing"; exit 1; }
       - name: Smoke — computed style (a green build proves nothing about Tailwind emitting CSS)
         run: |
-          npx --yes playwright@1.56.1 install --with-deps chromium
-          URL="${{ steps.deploy.outputs.url }}" npx --yes playwright@1.56.1 \
+          npx playwright install --with-deps chromium
+          URL="${{ steps.deploy.outputs.url }}" npx playwright \
             test tests/smoke/style.spec.ts --config tests/smoke/playwright.config.ts
