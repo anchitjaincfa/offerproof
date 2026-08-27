@@ -11,8 +11,8 @@ import {
 } from "@/demo/operator/ledger";
 import type { LedgerAxis, LedgerRow } from "@/demo/operator/types";
 import { formatUSD, fromMicros } from "@/domain/money/money";
-import { formatDay } from "../_lib/console";
-import { StatTile } from "../_lib/ui";
+import { formatDay } from "../../_lib/console";
+import { StatTile } from "../../_lib/ui";
 
 /**
  * THE OUTCOME LEDGER.

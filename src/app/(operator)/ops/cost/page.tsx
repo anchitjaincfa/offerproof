@@ -13,7 +13,7 @@ import {
   formatMicros,
   formatTokens,
 } from "@/demo/operator/rates";
-import { StatTile } from "../_lib/ui";
+import { StatTile } from "../../_lib/ui";
 
 /**
  * UNIT ECONOMICS.
