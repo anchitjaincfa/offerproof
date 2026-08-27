@@ -413,6 +413,11 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     calculationIds: uniqueSorted(calculationIds),
     evidenceIds,
     // The band the ask was reasoned against, carried so the brief can show its work.
-    evidenceInterval: evidence.baseSalary ?? null,
+    // sourceKeys are canonicalised: carrying them in arrival order would make the
+    // caller's iteration order observable in the decision, which the
+    // "input ordering is never load-bearing" invariant correctly forbids.
+    evidenceInterval: evidence.baseSalary
+      ? { ...evidence.baseSalary, sourceKeys: uniqueSorted(evidence.baseSalary.sourceKeys) }
+      : null,
   };
 }
