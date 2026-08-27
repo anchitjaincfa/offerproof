@@ -8,9 +8,6 @@ export function prefs(overrides: Partial<UserPreferences> = {}): UserPreferences
     minimumRecurring: null,
     targetOneTime: null,
     minimumOneTime: null,
-    // Equity rarely has a user-anchored target, so the C-axis ask derives from a
-    // published per-policy uplift. Null here means "use the documented default",
-    // which the strategy records in constraintsApplied so the page can name it.
     equityUpliftByPolicy: null,
     allowSubstitution: false,
     authorizeStretch: false,

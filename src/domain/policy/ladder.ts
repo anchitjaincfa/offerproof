@@ -15,10 +15,8 @@ const AXIS_FALLBACK_RANK: Readonly<Record<Axis, number>> = {
   C_equity: 2,
 };
 
+/** Non-monetary items sort last within a tier: they have no axis to rank by. */
 function priorityRank(axis: Axis | null, priority: readonly Axis[]): number {
-  // A null axis is a genuinely non-monetary ask ("get the bonus terms in
-  // writing"). It sorts after every monetary axis rather than being forced
-  // onto one it doesn't belong to.
   if (axis === null) return priority.length + 100;
   const i = priority.indexOf(axis);
   return i === -1 ? AXIS_FALLBACK_RANK[axis] + priority.length : i;
@@ -38,11 +36,14 @@ export function buildAskLadder(args: {
   askRecurring: Money;
   askOneTime: Money;
   askUnits: number;
+  upliftUnits?: number;
   minimumBinds: boolean;
   unpricedComponentKinds?: readonly string[];
+  equityUpliftIsDefault?: boolean;
 }): readonly AskLadderItem[] {
   const { offer, prefs, allocation, askRecurring, askOneTime, askUnits, minimumBinds } = args;
   const unpriced = args.unpricedComponentKinds ?? [];
+  const offeredUnits = offer.equityUnits ?? 0;
   const items: AskLadderItem[] = [];
 
   if (allocation.deltaA.micros > 0n) {
@@ -56,34 +57,38 @@ export function buildAskLadder(args: {
     });
   }
 
-  if (allocation.deltaB.micros > 0n) {
+  if (askOneTime.micros > offer.oneTimeCash.micros) {
     items.push({
       tier: minimumBinds && allocation.deltaBRecurringEquivalent.micros > 0n ? "must_have" : "should_have",
       axis: "B_one_time_cash",
       label: "One-time cash",
       detail:
-        `Ask for ${formatUSD(askOneTime)} in one-time cash, bridging ${formatUSD(allocation.deltaBRecurringEquivalent)} ` +
-        `per year over ${prefs.bridgeYears} year(s).`,
+        `Ask for ${formatUSD(askOneTime)} in one-time cash, bridging ` +
+        `${formatUSD(allocation.deltaBRecurringEquivalent)} per year over ${prefs.bridgeYears} year(s).`,
     });
   }
 
-  if (allocation.deltaCUnits > 0) {
+  if (askUnits > offeredUnits) {
     items.push({
       tier: "nice_to_have",
       axis: "C_equity",
       label: "Equity units",
       detail:
         `Ask for ${askUnits.toLocaleString("en-US")} units in total ` +
-        `(${allocation.deltaCUnits.toLocaleString("en-US")} more), priced off the labelled NPV conversion.`,
+        `(${(askUnits - offeredUnits).toLocaleString("en-US")} more).` +
+        (args.equityUpliftIsDefault && (args.upliftUnits ?? 0) > 0
+          ? ` Part of that is Offerproof's published ${prefs.riskPosture} equity uplift, not a number you chose.`
+          : ""),
     });
   }
 
   if (unpriced.length > 0) {
     items.push({
       tier: "must_have",
-      axis: unpriced.includes("target_bonus") || unpriced.includes("fixed_recurring_cash")
-        ? "A_recurring_cash"
-        : "B_one_time_cash",
+      axis:
+        unpriced.includes("target_bonus") || unpriced.includes("fixed_recurring_cash")
+          ? "A_recurring_cash"
+          : "B_one_time_cash",
       label: "Unpriced components",
       detail:
         `Ask for the stated value of: ${unpriced.join(", ")}. These are named in the offer without a number, ` +
@@ -103,6 +108,28 @@ export function buildAskLadder(args: {
         "used in any headline figure. Until those exist the grant has no defensible value.",
     });
   }
+
+  // --- Genuinely non-monetary asks. These belong to no axis. -------------------
+  if (offer.bonusPct > 0) {
+    items.push({
+      tier: "should_have",
+      axis: null,
+      label: "Bonus terms in writing",
+      detail:
+        `The offer prices a ${(offer.bonusPct * 100).toFixed(0)}% target bonus at a ` +
+        `${(offer.attainmentPrior * 100).toFixed(0)}% attainment prior. Ask for the plan document, the payout ` +
+        "history, and whether payment requires being employed on the payment date.",
+    });
+  }
+
+  items.push({
+    tier: "nice_to_have",
+    axis: null,
+    label: "Severance floor",
+    detail:
+      "Ask for a stated severance floor and for accelerated vesting on a termination without cause. " +
+      "Neither costs the employer anything today, which is what makes them askable.",
+  });
 
   if (allocation.unallocatedResidual.micros > 0n) {
     items.push({
