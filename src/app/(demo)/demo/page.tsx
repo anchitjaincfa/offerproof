@@ -3,10 +3,20 @@ import Link from "next/link";
 import { BriefDocument } from "@/components/brief/BriefDocument";
 import { demoBriefDocumentProps } from "@/demo/props";
 
+const DESCRIPTION =
+  "A complete Offerproof brief on a simulated Staff Engineer offer at a real listed employer. " +
+  "The verdict and the rule that produced it, the ask on three axes, the red flags with their " +
+  "filings quoted and dated, and the counter script.";
+
 export const metadata: Metadata = {
   title: "Worked example — a Staff Engineer offer, taken apart",
-  description:
-    "A complete Offerproof brief on a simulated Staff Engineer offer at a real listed employer. The verdict, the ask on three axes, the red flags with their filings quoted, and the counter script.",
+  description: DESCRIPTION,
+  openGraph: {
+    title: "A Staff Engineer offer, taken apart",
+    description: DESCRIPTION,
+    type: "article",
+  },
+  twitter: { card: "summary_large_image", title: "A Staff Engineer offer, taken apart", description: DESCRIPTION },
 };
 
 /**

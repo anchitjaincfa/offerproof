@@ -9,6 +9,7 @@ import { AskBreakdown, SectionHead } from "./AskBreakdown";
 import { AskLadder } from "./AskLadder";
 import { CitedFinding } from "./CitedFinding";
 import { EvidenceConfidenceMeter, PolicyAggressivenessMeter } from "./ConfidenceMeter";
+import { BriefNav, KeyNumbers } from "./KeyNumbers";
 import { EquityPanel } from "./EquityPanel";
 import { PolicySwitcher } from "./PolicySwitcher";
 import { ProvenanceBanner, ProvenanceTag } from "./ProvenanceTag";
@@ -115,6 +116,12 @@ export function BriefDocument(props: BriefDocumentProps) {
           />
         </div>
 
+        <div className="pb-10">
+          <KeyNumbers view={view} normalization={props.computation.normalization} />
+        </div>
+
+        <BriefNav />
+
         {/* ---------------------------------------------------------- */}
         <div className="grid gap-4 border-t border-rule py-10 lg:grid-cols-2">
           <EvidenceConfidenceMeter value={view.evidenceConfidence} note={props.evidenceNote} />
@@ -130,7 +137,7 @@ export function BriefDocument(props: BriefDocumentProps) {
         </div>
 
         {/* ---------------------------------------------------------- */}
-        <div className="border-t border-rule py-10">
+        <div id="sec-ask" className="scroll-mt-4 border-t border-rule py-10">
           <div className="op-noprint mb-8">
             <PolicySwitcher views={props.computation.byPolicy} selected={policy} onSelect={setPolicy} />
           </div>
@@ -138,7 +145,7 @@ export function BriefDocument(props: BriefDocumentProps) {
         </div>
 
         {/* ---------------------------------------------------------- */}
-        <div className="op-page-break border-t border-rule py-10">
+        <div id="sec-ladder" className="op-page-break scroll-mt-4 border-t border-rule py-10">
           <SectionHead
             eyebrow="The ladder"
             title="What to hold and what to trade"
@@ -148,7 +155,7 @@ export function BriefDocument(props: BriefDocumentProps) {
         </div>
 
         {/* ---------------------------------------------------------- */}
-        <div className="op-page-break border-t border-rule py-10">
+        <div id="sec-flags" className="op-page-break scroll-mt-4 border-t border-rule py-10">
           <SectionHead
             id="op-flags"
             eyebrow="Red flags"
@@ -173,7 +180,7 @@ export function BriefDocument(props: BriefDocumentProps) {
         </div>
 
         {/* ---------------------------------------------------------- */}
-        <div className="op-page-break border-t border-rule py-10">
+        <div id="sec-equity" className="op-page-break scroll-mt-4 border-t border-rule py-10">
           <SectionHead
             eyebrow="Equity"
             title="What the grant is actually worth"
@@ -191,7 +198,7 @@ export function BriefDocument(props: BriefDocumentProps) {
         </div>
 
         {/* ---------------------------------------------------------- */}
-        <div className="op-page-break border-t border-rule py-10">
+        <div id="sec-questions" className="op-page-break scroll-mt-4 border-t border-rule py-10">
           <SectionHead
             eyebrow="The twelve questions"
             title="What to ask, and why each one is on the list"
@@ -201,7 +208,7 @@ export function BriefDocument(props: BriefDocumentProps) {
         </div>
 
         {/* ---------------------------------------------------------- */}
-        <div className="op-page-break border-t border-rule py-10">
+        <div id="sec-script" className="op-page-break scroll-mt-4 border-t border-rule py-10">
           <SectionHead
             eyebrow="The script"
             title="The counter, in your words"

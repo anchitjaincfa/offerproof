@@ -18,7 +18,7 @@
  * is exactly the failure mode this product exists to prevent.
  */
 import type { Finding, Passage, SourceRef } from "@/contracts/evidence";
-import type { ParsedOffer, OfferField } from "@/contracts/offer";
+import { STANDARD_4Y_1Y_CLIFF, type OfferField, type ParsedOffer } from "@/contracts/offer";
 import type { UserPreferences } from "@/contracts/policy";
 import { money } from "@/domain/money/money";
 
@@ -62,20 +62,31 @@ export const DEMO_OFFER: ParsedOffer = {
   workMode: "hybrid",
   currency: "USD",
   components: [
-    { kind: "base_salary", amount: money(205_000), percentOfBase: null, notes: "Stated in the letter." },
     {
+      kind: "base_salary",
+      value: { mode: "absolute", amount: money(205_000) },
+      notes: "Stated in the letter.",
+    },
+    {
+      // Quoted as a percentage, so it is CARRIED as a percentage. Storing the
+      // derived $30,750 alongside it would let the two drift apart the moment a
+      // base correction lands, and the derived one would win by being printed.
       kind: "target_bonus",
-      amount: money(30_750),
-      percentOfBase: 0.15,
+      value: { mode: "percent_of_base", percentOfBase: 0.15 },
       notes: "Target, not guaranteed. Payout is discretionary and subject to company performance.",
     },
     {
       kind: "signing_bonus",
-      amount: money(15_000),
-      percentOfBase: null,
+      value: { mode: "absolute", amount: money(15_000) },
       notes: "Repayable in full if you leave within 12 months. Clawback window is a negotiable term.",
     },
-    { kind: "relocation", amount: null, percentOfBase: null, notes: "Not mentioned in the letter." },
+    {
+      // Not mentioned in the letter. "unknown", never a zero — a zero is a claim
+      // that the employer offered nothing, and the letter does not say that.
+      kind: "relocation",
+      value: { mode: "unknown" },
+      notes: "Not mentioned in the letter.",
+    },
   ],
   equity: {
     instrument: "RSU",
@@ -83,7 +94,7 @@ export const DEMO_OFFER: ParsedOffer = {
     strike: null,
     quotedValue: money(243_600),
     quotedBasis: "public_market",
-    vesting: { totalMonths: 48, cliffMonths: 12, backloaded: false, acceleration: "unknown" },
+    vesting: STANDARD_4Y_1Y_CLIFF,
   },
   startDate: "2026-10-05",
   deadlineAt: "2026-09-02T21:00:00.000Z",
@@ -108,20 +119,20 @@ export const DEMO_ATTAINMENT_PRIOR = 0.8;
 /* ------------------------------------------------------------------ */
 
 export const DEMO_OFFER_FIELDS: readonly OfferField[] = [
-  { path: "employerName", value: "Peloton Interactive, Inc.", origin: "parser", confidence: 0.99, passageId: "p-offer-1" },
-  { path: "roleTitle", value: "Staff Software Engineer", origin: "parser", confidence: 0.97, passageId: "p-offer-1" },
-  { path: "level", value: "L6", origin: "user", confidence: null, passageId: null },
-  { path: "locationLabel", value: "New York, NY", origin: "parser", confidence: 0.94, passageId: "p-offer-1" },
-  { path: "components.base_salary", value: 205_000, origin: "parser", confidence: 0.98, passageId: "p-offer-2" },
-  { path: "components.target_bonus.percentOfBase", value: 0.15, origin: "parser", confidence: 0.91, passageId: "p-offer-2" },
-  { path: "components.signing_bonus", value: 15_000, origin: "parser", confidence: 0.88, passageId: "p-offer-3" },
-  { path: "equity.units", value: 30_000, origin: "parser", confidence: 0.72, passageId: "p-offer-4" },
-  { path: "equity.quotedValue", value: 243_600, origin: "parser", confidence: 0.61, passageId: "p-offer-4" },
-  { path: "equity.vesting.acceleration", value: null, origin: "default", confidence: null, passageId: null },
-  { path: "components.relocation", value: null, origin: "default", confidence: null, passageId: null },
-  { path: "deadlineAt", value: "2026-09-02T21:00:00.000Z", origin: "user", confidence: null, passageId: null },
+  { path: "employerName", value: "Peloton Interactive, Inc.", origin: "parser", confidence: 0.99, passageId: "p-offer-1", span: [0, 26] },
+  { path: "roleTitle", value: "Staff Software Engineer", origin: "parser", confidence: 0.97, passageId: "p-offer-1", span: [64, 87] },
+  { path: "level", value: "L6", origin: "user", confidence: null, passageId: null, span: null },
+  { path: "locationLabel", value: "New York, NY", origin: "parser", confidence: 0.94, passageId: "p-offer-1", span: [142, 154] },
+  { path: "components.base_salary", value: 205_000, origin: "parser", confidence: 0.98, passageId: "p-offer-2", span: [212, 220] },
+  { path: "components.target_bonus.percentOfBase", value: 0.15, origin: "parser", confidence: 0.91, passageId: "p-offer-2", span: [289, 292] },
+  { path: "components.signing_bonus", value: 15_000, origin: "parser", confidence: 0.88, passageId: "p-offer-3", span: [401, 408] },
+  { path: "equity.units", value: 30_000, origin: "parser", confidence: 0.72, passageId: "p-offer-4", span: [536, 542] },
+  { path: "equity.quotedValue", value: 243_600, origin: "parser", confidence: 0.61, passageId: "p-offer-4", span: null },
+  // Silent in the letter. Rendered blank and marked, never defaulted to a value.
+  { path: "equity.vesting.acceleration", value: null, origin: "default", confidence: null, passageId: null, span: null },
+  { path: "components.relocation", value: null, origin: "default", confidence: null, passageId: null, span: null },
+  { path: "deadlineAt", value: "2026-09-02T21:00:00.000Z", origin: "user", confidence: null, passageId: null, span: null },
 ];
-
 /* ------------------------------------------------------------------ */
 /* Preferences — SIMULATED, and the walk-away number is the CANDIDATE'S */
 /* ------------------------------------------------------------------ */
