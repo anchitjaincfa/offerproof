@@ -23,9 +23,16 @@ export function CountdownTimer({
 
   useEffect(() => {
     if (!deadlineIso) return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
+    const tick = () => setNow(Date.now());
+    // The first tick is deferred to the next frame rather than called
+    // synchronously here: a synchronous setState inside an effect triggers a
+    // cascading render, and rAF still lands before the user perceives a delay.
+    const first = window.requestAnimationFrame(tick);
+    const t = window.setInterval(tick, 1000);
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.clearInterval(t);
+    };
   }, [deadlineIso]);
 
   if (!deadlineIso) {
