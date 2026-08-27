@@ -151,6 +151,10 @@ export const DEMO_PREFERENCES: UserPreferences = {
   targetRecurring: money(252_000),
   minimumRecurring: money(242_000),
   targetOneTime: money(45_000),
+  minimumOneTime: null,
+  // Equity has no user-anchored target here, so the C-axis ask uses the
+  // published per-policy uplift and the page names that assumption.
+  equityUpliftByPolicy: null,
   allowSubstitution: true,
   authorizeStretch: false,
   bridgeYears: 2,
