@@ -1,26 +1,99 @@
 @import "tailwindcss";
 
+/*
+  Offerproof design tokens.
+  Severity is a first-class colour axis here: this product ranks red flags, and a
+  reader must be able to triage by colour before reading a word.
+*/
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+  --paper:        #FBFAF8;
+  --paper-raised: #FFFFFF;
+  --paper-sunken: #F2F1ED;
+  --ink:          #0C1420;
+  --ink-soft:     #3C4757;
+  --ink-faint:    #6B7686;
+  --rule:         #E3E1DA;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --accent:       #0E6E63;  /* verdigris — "verified" */
+  --accent-soft:  #E2F0EE;
+  --accent-ink:   #0A4F47;
+
+  --sev-critical: #A8231F;
+  --sev-high:     #B4530A;
+  --sev-medium:   #8A6D12;
+  --sev-low:      #4A5568;
+  --sev-good:     #1C6B48;
+
+  --sim:          #6D28D9;  /* simulated-provenance marker */
+  --sim-soft:     #F1EAFE;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not([data-theme="light"]) {
+    --paper:        #0A1018;
+    --paper-raised: #111A25;
+    --paper-sunken: #070C12;
+    --ink:          #EEF1F5;
+    --ink-soft:     #A9B4C2;
+    --ink-faint:    #74808F;
+    --rule:         #1E2937;
+
+    --accent:       #4FD1C0;
+    --accent-soft:  #0E2A28;
+    --accent-ink:   #A7E9DE;
+
+    --sev-critical: #F87171;
+    --sev-high:     #FB923C;
+    --sev-medium:   #E5C158;
+    --sev-low:      #94A3B8;
+    --sev-good:     #4ADE80;
+
+    --sim:          #C4A6FF;
+    --sim-soft:     #1B1233;
   }
 }
 
+@theme inline {
+  --color-paper:        var(--paper);
+  --color-paper-raised: var(--paper-raised);
+  --color-paper-sunken: var(--paper-sunken);
+  --color-ink:          var(--ink);
+  --color-ink-soft:     var(--ink-soft);
+  --color-ink-faint:    var(--ink-faint);
+  --color-rule:         var(--rule);
+  --color-accent:       var(--accent);
+  --color-accent-soft:  var(--accent-soft);
+  --color-accent-ink:   var(--accent-ink);
+  --color-critical:     var(--sev-critical);
+  --color-high:         var(--sev-high);
+  --color-medium:       var(--sev-medium);
+  --color-low:          var(--sev-low);
+  --color-good:         var(--sev-good);
+  --color-sim:          var(--sim);
+  --color-sim-soft:     var(--sim-soft);
+  --font-sans:    var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-display), Georgia, "Times New Roman", serif;
+  --font-mono:    ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+}
+
+html { -webkit-text-size-adjust: 100%; }
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection { background: var(--accent-soft); color: var(--accent-ink); }
+
+/* Numbers are the product. They must never reflow or wobble between states. */
+.tnum { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
