@@ -102,6 +102,11 @@ const DEADLINE_LABELS: readonly RegExp[] = [
   /\bmust\s+be\s+(?:signed|accepted|returned|received)\s*(?:by|no\s+later\s+than|before)/gi,
   /\bwithdrawn\s+if\s+not\s+(?:accepted|signed|returned)\s*(?:by|before)?/gi,
   /\b(?:valid|open)\s+(?:until|through)/gi,
+  // Lookahead, not consumption: the relative phrase itself must fall inside the
+  // value window so that "respond within ten business days" is reported as a
+  // deadline we could not compute, rather than as no deadline at all.
+  /\b(?:must\s+|please\s+)?respond\s+(?=within\b|no\s+later\b|by\b)/gi,
+  /\baccept(?:ance\s+of)?\s+(?:this\s+offer\s+)?(?=within\b|by\b)/gi,
 ];
 
 const REMOTE_RE = /\b(?:fully\s+remote|remote(?:ly)?\b|work\s+from\s+home|distributed\s+team)\b/i;
@@ -202,7 +207,7 @@ function extractLevel(text: string, rec: Recorder, roleTitle: string, hint: stri
     const first = [...codes.values()][0];
     rec.ambiguous(
       "level",
-      `Document states more than one level (${[...codes.keys()].join(", ")}); no single value can be attributed.`,
+      `The letter states more than one level (${[...codes.keys()].join(", ")}); no single value can be attributed.`,
       first.span,
       "level",
     );
@@ -215,8 +220,11 @@ function extractLevel(text: string, rec: Recorder, roleTitle: string, hint: stri
     return only.value;
   }
 
-  // Fall back to a seniority word, which is a weaker signal than a level code.
-  const seniority = SENIORITY_WORDS.exec(roleTitle) ?? SENIORITY_WORDS.exec(text);
+  // Fall back to a seniority word, but ONLY from the candidate's own title. An
+  // offer letter is full of other people's seniority - "reporting to the Regional
+  // Vice President" - and scanning the whole document reads the manager's title
+  // as the candidate's level.
+  const seniority = SENIORITY_WORDS.exec(roleTitle);
   if (seniority !== null) {
     const value = squash(seniority[1]);
     const idx = text.indexOf(seniority[0]);

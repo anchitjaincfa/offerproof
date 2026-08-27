@@ -44,10 +44,13 @@ const DRAW_LABELS: readonly RegExp[] = [
   /\bdraw\s+against\s+commission\s*(?:of|:)?/gi,
 ];
 
+/** Letters spell small numbers out as often as they use digits. */
+const COUNT = String.raw`\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen`;
+
 const RAMP_PATTERNS: readonly RegExp[] = [
-  /\bramp(?:-?up)?\s+period\s+of\s+(\d{1,2})\s+months?\b/gi,
-  /\b(\d{1,2})[- ]month\s+ramp(?:-?up)?\b/gi,
-  /\bramp(?:-?up)?\s+(?:of|over)\s+(\d{1,2})\s+months?\b/gi,
+  new RegExp(String.raw`\bramp(?:-?up)?\s+period\s+of\s+(${COUNT})\s+months?\b`, "gi"),
+  new RegExp(String.raw`\b(${COUNT})[- ]month\s+ramp(?:-?up)?\b`, "gi"),
+  new RegExp(String.raw`\bramp(?:-?up)?\s+(?:of|over)\s+(${COUNT})\s+months?\b`, "gi"),
 ];
 
 const ACCELERATOR_PATTERNS: readonly RegExp[] = [
@@ -89,7 +92,12 @@ export function extractSales(
   amounts: readonly AmountMatch[],
   base: Money | null,
 ): SalesResult {
-  const isSalesRole = /\bquota\b|\bcommission\b|\bon-?target\s+earnings\b|\bOTE\b|\bdraw\s+against\b|\baccelerator\b/i.test(text);
+  // A monetary draw counts on its own. Without it a letter that offers a draw but
+  // never says whether it is recoverable would be skipped entirely, and silently
+  // skipping the case is the one outcome worse than reporting it as unknown.
+  const isSalesRole =
+    /\bquota\b|\bcommission\b|\bon-?target\s+earnings\b|\bOTE\b|\bdraw\s+against\b|\baccelerator\b/i.test(text) ||
+    /\bdraw\b[^.\n]{0,40}\$/i.test(text);
   if (!isSalesRole) return NOT_SALES;
 
   const notes: string[] = [];
@@ -194,7 +202,7 @@ function amountForLabels(
   }
   if (found.size > 1) {
     const first = [...found.values()][0];
-    rec.ambiguous(path, `Document states more than one ${label}; no single value can be attributed.`, first.amt.span, label);
+    rec.ambiguous(path, `The letter states more than one ${label}; no single value can be attributed.`, first.amt.span, label);
     return null;
   }
 
@@ -208,8 +216,8 @@ function readRamp(text: string, rec: Recorder): number | null {
   for (const p of RAMP_PATTERNS) {
     const hit = firstCapture(text, p);
     if (hit === null) continue;
-    const n = Number(hit.value);
-    if (!Number.isInteger(n) || n < 1 || n > 24) continue;
+    const n = countFromWord(hit.value);
+    if (n === null || n < 1 || n > 24) continue;
     rec.field("sales.rampMonths", n, 0.88, hit.span, "ramp period");
     return n;
   }
@@ -270,10 +278,10 @@ function readDraw(text: string, rec: Recorder, amounts: readonly AmountMatch[]):
   }
 
   const monthsHit =
-    firstCapture(text, /\bdraw[^.\n]{0,80}?\bfor\s+(?:the\s+)?(?:first\s+)?(\d{1,2})\s+months?\b/gi) ??
-    firstCapture(text, /\bfirst\s+(\d{1,2})\s+months[^.\n]{0,60}?\bdraw\b/gi);
-  const months = monthsHit === null ? null : Number(monthsHit.value);
-  if (months !== null && Number.isInteger(months) && months > 0 && months <= 24) {
+    firstCapture(text, new RegExp(String.raw`\bdraw[^.\n]{0,90}?\bfor\s+(?:the\s+)?(?:first\s+)?(${COUNT})\s+months?\b`, "gi")) ??
+    firstCapture(text, new RegExp(String.raw`\bfirst\s+(${COUNT})\s+months[^.\n]{0,70}?\bdraw\b`, "gi"));
+  const months = monthsHit === null ? null : countFromWord(monthsHit.value);
+  if (months !== null && months > 0 && months <= 24) {
     rec.field("sales.drawMonths", months, 0.85, monthsHit?.span ?? null, "draw duration");
     return { monthly, recoverable, months };
   }
@@ -314,6 +322,20 @@ function deriveVariableFromOte(ote: Money | null, base: Money | null): Money | n
   if (ote === null || base === null) return null;
   if (cmp(ote, base) <= 0) return null;
   return sub(ote, base);
+}
+
+const WORD_COUNTS: Readonly<Record<string, number>> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  nine: 9, ten: 10, eleven: 11, twelve: 12, eighteen: 18,
+};
+
+function countFromWord(raw: string): number | null {
+  const v = raw.trim().toLowerCase();
+  if (/^\d+$/.test(v)) {
+    const n = Number(v);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return WORD_COUNTS[v] ?? null;
 }
 
 function fmt(m: Money): string {

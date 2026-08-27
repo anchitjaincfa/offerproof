@@ -25,6 +25,12 @@ interface ClauseRule {
   readonly statement: (quoted: string) => string;
   readonly materiality: Finding["materiality"];
   readonly confidence: number;
+  /**
+   * Suppresses the finding when it matches the quoted text. "This draw is
+   * guaranteed and will not be recovered" contains every keyword of a recoverable
+   * draw and means the exact opposite, so keyword presence alone is not enough.
+   */
+  readonly unless?: RegExp;
 }
 
 const CLAUSE_RULES: readonly ClauseRule[] = [
@@ -110,9 +116,10 @@ const CLAUSE_RULES: readonly ClauseRule[] = [
     severity: "high",
     title: "Draw is recoverable against future commission",
     patterns: [
-      /\brecoverable\s+draw\b[^.\n]{0,140}/i,
+      /(?<!non-)(?<!non )\brecoverable\s+draw\b[^.\n]{0,140}/i,
       /\bdraw[^.\n]{0,80}\b(?:recovered|recouped|repaid\s+(?:out\s+of|from)|offset\s+against\s+future\s+commission)\b[^.\n]{0,100}/i,
     ],
+    unless: /\bnot\b|\bnever\b|\bnon-?recoverable\b|\bguaranteed\b/i,
     statement: (q) =>
       `The draw is repaid out of later commission rather than being additional pay: "${q}"`,
     materiality: "material",
@@ -153,6 +160,7 @@ export function buildFindings(text: string, offer: ParsedOffer, rec: Recorder): 
     const hit = firstMatchOf(text, rule.patterns);
     if (hit === null) continue;
     const quoted = squash(text.slice(hit.span.start, hit.span.end));
+    if (rule.unless !== undefined && rule.unless.test(quoted)) continue;
     const passageId = rec.passage(hit.span, rule.title);
     findings.push({
       key: `parser:${rule.key}`,

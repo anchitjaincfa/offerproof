@@ -27,12 +27,15 @@ const UNIT_PATTERNS: readonly RegExp[] = [
   /\b([\d,]{3,12})\s+shares?\s+of\s+(?:the\s+Company'?s?\s+)?(?:common\s+stock|Class\s+[A-Z]\s+common\s+stock)\b/gi,
 ];
 
-const INSTRUMENT_RULES: readonly (readonly [RegExp, EquityInstrument])[] = [
+/** Instruments the document names outright. These are identifications. */
+const SPECIFIC_INSTRUMENT_RULES: readonly (readonly [RegExp, EquityInstrument])[] = [
   [/\brestricted\s+stock\s+units?\b|\bRSUs?\b/i, "RSU"],
   [/\bincentive\s+stock\s+options?\b|\bISOs?\b/i, "ISO"],
   [/\bnon-?qualified\s+stock\s+options?\b|\bnon-?statutory\s+stock\s+options?\b|\bNSOs?\b|\bNQSOs?\b/i, "NSO"],
-  [/\bstock\s+options?\b|\boption\s+to\s+purchase\b|\boptions?\b/i, "options_unspecified"],
 ];
+
+/** Options of a type the document never states. */
+const GENERIC_OPTION_RE = /\bstock\s+options?\b|\boption\s+to\s+purchase\b|\boptions?\b/i;
 
 const STRIKE_PATTERNS: readonly RegExp[] = [
   /\b(?:exercise|strike|purchase)\s+price\s+(?:of|is|:|shall\s+be|equal\s+to|set\s+at)?\s*/gi,
@@ -135,7 +138,7 @@ function readUnits(text: string, rec: Recorder, hit: UnitHit | null): number | n
   if (all.size > 1) {
     rec.ambiguous(
       path,
-      `Document states more than one share or unit count (${[...all].join(", ")}); no single grant size can be attributed.`,
+      `The letter states more than one share or unit count (${[...all].join(", ")}); no single grant size can be attributed.`,
       hit.span,
       "equity units",
     );
@@ -154,22 +157,32 @@ function readUnits(text: string, rec: Recorder, hit: UnitHit | null): number | n
 function classifyInstrument(text: string, unitsSpan: Span | null, rec: Recorder): EquityInstrument {
   // Prefer the wording immediately around the grant itself over anything else in
   // the document, since boilerplate often names several instrument types.
-  const local =
-    unitsSpan === null ? "" : contextAround(text, unitsSpan.start, 40, 120);
+  const local = unitsSpan === null ? "" : contextAround(text, unitsSpan.start, 40, 140);
 
-  for (const [re, instrument] of INSTRUMENT_RULES) {
+  // "options_unspecified" is a FALLBACK, not an identification: "an option to
+  // purchase 60,000 shares" is how a letter opens before the next sentence says
+  // "granted as incentive stock options". Taking the vague local reading there
+  // would report NSO-vs-ISO tax treatment the document actually specifies, so a
+  // specific instrument anywhere in the document beats a vague local one.
+  for (const [re, instrument] of SPECIFIC_INSTRUMENT_RULES) {
     if (local !== "" && re.test(local)) {
       rec.field("equity.instrument", instrument, 0.92, unitsSpan, "equity instrument");
       return instrument;
     }
   }
 
-  for (const [re, instrument] of INSTRUMENT_RULES) {
+  for (const [re, instrument] of SPECIFIC_INSTRUMENT_RULES) {
     const m = firstMatchOf(text, [re]);
     if (m !== null) {
-      rec.field("equity.instrument", instrument, 0.78, m.span, "equity instrument");
+      rec.field("equity.instrument", instrument, 0.85, m.span, "equity instrument");
       return instrument;
     }
+  }
+
+  const vague = firstMatchOf(text, [GENERIC_OPTION_RE]);
+  if (vague !== null) {
+    rec.field("equity.instrument", "options_unspecified", 0.7, vague.span, "equity instrument");
+    return "options_unspecified";
   }
 
   rec.defaultField("equity.instrument", "none");
@@ -400,7 +413,7 @@ function readTotalMonths(text: string, rec: Recorder): number | null {
   if (found.size > 1) {
     rec.ambiguous(
       path,
-      `Document states more than one vesting duration (${[...found.keys()].map((m) => `${m} months`).join(", ")}).`,
+      `The letter states more than one vesting duration (${[...found.keys()].map((m) => `${m} months`).join(", ")}).`,
       [...found.values()][0],
       "vesting duration",
     );
@@ -445,7 +458,7 @@ function readCliffMonths(text: string, rec: Recorder): number | null {
   if (found.size > 1) {
     rec.ambiguous(
       path,
-      `Document states more than one cliff (${[...found.keys()].map((m) => `${m} months`).join(", ")}).`,
+      `The letter states more than one cliff (${[...found.keys()].map((m) => `${m} months`).join(", ")}).`,
       [...found.values()][0],
       "vesting cliff",
     );
