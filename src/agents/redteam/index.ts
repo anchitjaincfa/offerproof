@@ -25,6 +25,10 @@ export type DeliveryFailureReason =
   | "citation_quote_mismatch"
   | "citation_passage_missing"
   | "passage_does_not_match_snapshot"
+  /** A passage citing a sourceKey with no supplied snapshot: unanchorable, so unverifiable. */
+  | "passage_has_no_snapshot"
+  /** Two snapshots under one key: "which one did this quote come from?" has no answer. */
+  | "duplicate_snapshot_key"
   | "no_material_claim_survives";
 
 export interface DeliveryFailure {
@@ -84,10 +88,39 @@ export function runRedTeam(input: RedTeamInput): RedTeamVerdict {
   const passageById = new Map(input.passages.map((p) => [p.id, p]));
   const snapshotByKey = new Map(input.snapshots.map((s) => [s.key, s]));
 
+  // A duplicated snapshot key makes "which snapshot did this quote come from?"
+  // unanswerable, so it is a delivery failure rather than a silent last-wins.
+  {
+    const seen = new Set<string>();
+    for (const snap of input.snapshots) {
+      if (seen.has(snap.key)) {
+        deliveryFailures.push({
+          claimId: null,
+          reason: "duplicate_snapshot_key",
+          detail: `snapshot key "${snap.key}" was supplied more than once; citations against it are ambiguous`,
+        });
+      }
+      seen.add(snap.key);
+    }
+  }
+
   // Every passage in play must still match the snapshot it claims to come from.
   for (const passage of input.passages) {
     const snapshot = snapshotByKey.get(passage.sourceKey);
-    if (!snapshot) continue;
+    if (!snapshot) {
+      // FAIL CLOSED. `continue` here was a fail-open hole: a caller could supply
+      // a passage whose sourceKey names no snapshot, the quote would byte-match
+      // that caller-supplied text, and a fabricated claim would ship unchecked.
+      // An unanchored passage is indistinguishable from an invented one.
+      deliveryFailures.push({
+        claimId: null,
+        reason: "passage_has_no_snapshot",
+        detail:
+          `passage ${passage.id} cites sourceKey "${passage.sourceKey}", for which no immutable ` +
+          `snapshot was supplied. A quote that cannot be anchored to a snapshot cannot be verified.`,
+      });
+      continue;
+    }
     if (!verifyPassageAgainstSnapshot(passage, snapshot)) {
       deliveryFailures.push({
         claimId: null,

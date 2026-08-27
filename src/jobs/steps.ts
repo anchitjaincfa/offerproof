@@ -119,12 +119,19 @@ export async function claimNextStep(input: {
  * All three conditions. `lease_token = $token` alone is not enough — see the
  * long note at the top of fence.ts for the exact window it leaves open.
  */
-function fenceWhere(stepId: string, leaseToken: string, now: Date) {
+function fenceWhere(stepId: string, leaseToken: string, _now?: Date) {
   return and(
     eq(researchSteps.id, stepId),
     eq(researchSteps.state, "running"),
     eq(researchSteps.leaseToken, leaseToken),
-    sql`${researchSteps.leaseUntil} > ${now}`,
+    // DATABASE time, not a caller-supplied Date.
+    //
+    // A worker that builds `now` just before its lease expires, then has the
+    // statement reach Postgres after expiry, would still satisfy
+    // `lease_until > supplied_old_now` — and complete a step it no longer owns.
+    // That is the zombie-completion window the fence exists to close, so the
+    // comparison has to happen against the server's clock at execution time.
+    sql`${researchSteps.leaseUntil} > CURRENT_TIMESTAMP`,
   );
 }
 

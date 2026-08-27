@@ -232,3 +232,39 @@ describe("red team delivery gate", () => {
     expect(v.survivingClaims.map((c) => c.id)).toEqual(["ok", "ctx"]);
   });
 });
+
+describe("the gate fails CLOSED, not open", () => {
+  const supported = claim({
+    id: "ok",
+    text: "Base salary to request: $196,000.",
+    passageIds: [PASSAGE.id],
+    numbers: [
+      { rendered: "$196,000", calculationId: "strategy:anchor", outputPath: "requestedBaseSalary" },
+    ],
+  });
+
+  it("FAILS DELIVERY when a passage cites a sourceKey with no snapshot", () => {
+    // Regression. This path used to `continue`, which was a fail-open hole: a
+    // caller could supply a passage whose sourceKey named no snapshot, the quote
+    // would byte-match that caller-supplied text, and a fabricated claim shipped.
+    const orphan = { ...PASSAGE, id: "orphan", sourceKey: "sec-edgar:does-not-exist" };
+    const v = gate([supported], { passages: [PASSAGE, WARN_PASSAGE, orphan] });
+
+    expect(v.gate).toBe("fail");
+    expect(v.deliveryFailures.map((f) => f.reason)).toContain("passage_has_no_snapshot");
+    expect(v.operatorAction).toBe("manual_review_required");
+  });
+
+  it("FAILS DELIVERY when one snapshot key is supplied twice", () => {
+    // Two snapshots under one key makes "which one did this quote come from?"
+    // unanswerable, so it cannot be allowed to resolve last-wins.
+    const v = gate([supported], { snapshots: [SNAPSHOT, WARN_SNAPSHOT, SNAPSHOT] });
+
+    expect(v.gate).toBe("fail");
+    expect(v.deliveryFailures.map((f) => f.reason)).toContain("duplicate_snapshot_key");
+  });
+
+  it("still passes the same brief when every passage IS anchored", () => {
+    expect(gate([supported]).gate).toBe("pass");
+  });
+});
