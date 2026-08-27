@@ -1,0 +1,153 @@
+/*
+  Offerproof print pipeline.
+
+  "PDF export" here is a print stylesheet plus window.print(). No PDF engine is
+  bundled and none is needed: the browser already has a good one, it renders the
+  same DOM the operator just reviewed, and a bundled engine would give us a
+  SECOND renderer that can disagree with the screen about what was approved.
+
+  Anchoring model: the artifact anchors are claim IDs and section anchors, not
+  pixel bounding boxes. A printed page can reflow — different paper size,
+  different default font — and a bounding box recorded against one layout means
+  nothing on another. Claim IDs survive reflow; coordinates do not.
+*/
+
+@media print {
+  /*
+    Tokens are REDEFINED rather than component colours overridden. Printing a
+    dark-theme page wastes toner and reads badly, so print pins the light values
+    and every component keeps using the same variables it uses on screen.
+  */
+  :root,
+  :root[data-theme="dark"],
+  :root:not([data-theme="light"]) {
+    --paper: #ffffff;
+    --paper-raised: #ffffff;
+    --paper-sunken: #ffffff;
+    --ink: #000000;
+    --ink-soft: #262626;
+    --ink-faint: #4a4a4a;
+    --rule: #b8b8b8;
+    --accent: #0a4f47;
+    --accent-soft: #ffffff;
+    --accent-ink: #0a4f47;
+    --sev-critical: #8c1c18;
+    --sev-high: #8a3f06;
+    --sev-medium: #6b540e;
+    --sev-low: #3a4453;
+    --sev-good: #14543a;
+    --sim: #4c1d95;
+    --sim-soft: #ffffff;
+  }
+
+  @page {
+    size: letter;
+    margin: 18mm 16mm 24mm 16mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 10.5pt;
+  }
+
+  /* Chrome that has no meaning on paper. */
+  .print\:hidden,
+  nav[aria-label="Operator surfaces"],
+  header.print-chrome {
+    display: none !important;
+  }
+
+  /* A finding, a claim, a run, a ledger row: never split across a page. */
+  .print-block,
+  article,
+  blockquote,
+  figure,
+  li.print-block,
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  /*
+    A citation that prints as blue underlined text and nothing else is not a
+    citation. The URL is emitted next to the link so a printed copy can be
+    checked against the source by hand.
+  */
+  a[data-print-url]::after {
+    content: " <" attr(href) ">";
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 8.5pt;
+    word-break: break-all;
+    color: #3a4453;
+  }
+
+  a {
+    color: #000000 !important;
+    text-decoration: underline;
+  }
+
+  /* Collapsed detail is invisible on paper, so print opens everything. */
+  details {
+    display: block !important;
+  }
+  details > summary {
+    list-style: none;
+  }
+  details > *:not(summary) {
+    display: block !important;
+  }
+
+  /* No horizontal scroll containers on paper. */
+  [class*="overflow-x-auto"] {
+    overflow: visible !important;
+  }
+
+  table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  /*
+    The running footer. It carries the brief version and the approval hash, so a
+    printed copy is traceable back to exactly the bytes a named coach approved.
+  */
+  .print-footer {
+    display: block !important;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    border-top: 0.4pt solid #b8b8b8;
+    padding-top: 3mm;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 7.5pt;
+    line-height: 1.5;
+    color: #4a4a4a;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+}
+
+@media screen {
+  .print-footer,
+  .print-only {
+    display: none;
+  }
+}
