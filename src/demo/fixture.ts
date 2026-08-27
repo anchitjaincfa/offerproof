@@ -11,19 +11,25 @@
  *     are drawn from its REAL public filings. They carry provenance
  *     "public_real": source name, quoted passage, form type and filing date.
  *
- * A note on the passages: `exactText` holds an excerpt transcribed from the cited
- * filing. Every citation renders its EDGAR locator so a reader can pull the
- * original. Before this example is used in any sales context the excerpts must be
- * re-verified character-for-character against EDGAR — an excerpt that has drifted
- * is exactly the failure mode this product exists to prevent.
+ * A note on the passages: every `exactText` below was matched character-for-
+ * character against the document at its `canonicalUri` on the date recorded in
+ * `VERIFICATION_LOG`. Comparison was made after HTML tag stripping, entity
+ * unescaping and whitespace collapsing — the quoted characters themselves are
+ * unaltered, curly quotation marks and all. The single non-prose passage is the
+ * BLS row, whose `exactText` transcribes the cell values of a named spreadsheet
+ * row rather than a sentence; its locator says so.
+ *
+ * VERIFICATION_LOG is the audit trail. If a passage is edited, the log entry
+ * must be re-earned by re-checking the filing — an excerpt that has drifted is
+ * exactly the failure mode this product exists to prevent.
  */
 import type { Finding, Passage, SourceRef } from "@/contracts/evidence";
 import { STANDARD_4Y_1Y_CLIFF, type OfferField, type ParsedOffer } from "@/contracts/offer";
 import type { UserPreferences } from "@/contracts/policy";
 import { money } from "@/domain/money/money";
 
-/** The date the employer evidence was retrieved. Rendered in the demo banner. */
-export const EVIDENCE_RETRIEVED_AT = "2026-08-26";
+/** The date the employer evidence was retrieved and re-verified. Rendered in the demo banner. */
+export const EVIDENCE_RETRIEVED_AT = "2026-08-27";
 
 export const DEMO_BRIEF_ID = "demo-staff-eng-nyc";
 
@@ -101,7 +107,11 @@ export const DEMO_OFFER: ParsedOffer = {
   jurisdiction: "New York",
 };
 
-/** The share price the employer used to quote the grant. */
+/**
+ * The share price the SIMULATED letter used to quote the grant. It is part of
+ * the fictional offer, not a quoted market price for PTON on any date, and it
+ * is not covered by the "employer evidence is real" claim in the banner.
+ */
 export const DEMO_GRANT_PRICE_USD = 8.12;
 
 /**
@@ -150,85 +160,173 @@ export const DEMO_PREFERENCES: UserPreferences = {
 
 /* ------------------------------------------------------------------ */
 /* Employer evidence — PUBLIC_REAL                                     */
+/*                                                                     */
+/* canonicalUri points at the exact primary document on EDGAR, not at  */
+/* a search form. Every URI below returned HTTP 200 on the date in     */
+/* VERIFICATION_LOG.                                                   */
 /* ------------------------------------------------------------------ */
 
-const EDGAR = (type: string, before: string) =>
-  `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001639825&type=${type}&dateb=${before}&owner=include&count=10`;
+const CIK = "1639825";
+const ARCHIVE = (accessionNoDashes: string, file: string) =>
+  `https://www.sec.gov/Archives/edgar/data/${CIK}/${accessionNoDashes}/${file}`;
 
 export const DEMO_SOURCES: readonly SourceRef[] = [
   {
-    key: "src-8k-2024-05-02",
+    // Accession 0001639825-24-000049 — Form 8-K, Item 7.01, Exhibit 99.2.
+    key: "src-8k-2024-restructuring",
     kind: "sec_edgar",
-    canonicalUri: EDGAR("8-K", "20240503"),
+    canonicalUri: ARCHIVE("000163982524000049", "ptonpressreleaserestructur.htm"),
     publisher: "U.S. Securities and Exchange Commission — EDGAR",
     provenance: "public_real",
     fetchedAt: EVIDENCE_RETRIEVED_AT,
     publishedAt: "2024-05-02",
   },
   {
-    key: "src-8k-2022-02-08",
+    // Accession 0001639825-24-000056 — a SEPARATE Form 8-K filed the same day,
+    // Item 5.02. Earliest event reported 2024-04-27.
+    key: "src-8k-2024-ceo",
     kind: "sec_edgar",
-    canonicalUri: EDGAR("8-K", "20220209"),
+    canonicalUri: ARCHIVE("000163982524000056", "pton-20240427.htm"),
+    publisher: "U.S. Securities and Exchange Commission — EDGAR",
+    provenance: "public_real",
+    fetchedAt: EVIDENCE_RETRIEVED_AT,
+    publishedAt: "2024-05-02",
+  },
+  {
+    // Accession 0001639825-22-000007 — Form 8-K, Item 7.01, Exhibit 99.2.
+    key: "src-8k-2022-restructuring",
+    kind: "sec_edgar",
+    canonicalUri: ARCHIVE("000163982522000007", "pressreleaseannouncingrest.htm"),
     publisher: "U.S. Securities and Exchange Commission — EDGAR",
     provenance: "public_real",
     fetchedAt: EVIDENCE_RETRIEVED_AT,
     publishedAt: "2022-02-08",
   },
   {
-    key: "src-10k-fy2024",
+    // Accession 0001639825-22-000014 — a SEPARATE Form 8-K filed the same day,
+    // Item 5.02. Earliest event reported 2022-02-05.
+    key: "src-8k-2022-ceo",
     kind: "sec_edgar",
-    canonicalUri: EDGAR("10-K", "20240901"),
+    canonicalUri: ARCHIVE("000163982522000014", "pton-20220205.htm"),
     publisher: "U.S. Securities and Exchange Commission — EDGAR",
     provenance: "public_real",
     fetchedAt: EVIDENCE_RETRIEVED_AT,
-    publishedAt: "2024-08-22",
+    publishedAt: "2022-02-08",
   },
   {
-    key: "src-bls-oews-2024",
+    // Accession 0001639825-26-000038 — Form 10-K for the fiscal year ended
+    // 2026-06-30. The most recent annual report as at the retrieval date.
+    key: "src-10k-fy2026",
+    kind: "sec_edgar",
+    canonicalUri: ARCHIVE("000163982526000038", "pton-20260630.htm"),
+    publisher: "U.S. Securities and Exchange Commission — EDGAR",
+    provenance: "public_real",
+    fetchedAt: EVIDENCE_RETRIEVED_AT,
+    publishedAt: "2026-08-06",
+  },
+  {
+    // The May 2025 OEWS metropolitan-area data file. The per-area HTML profile
+    // pages (oes_35620.htm) now redirect to the tables index, so the data file
+    // itself is the retrievable primary source. Released 2026-05-15, USDL-26-0725.
+    key: "src-bls-oews-may2025",
     kind: "bls_oews",
-    canonicalUri: "https://www.bls.gov/oes/current/oes151252.htm",
+    canonicalUri: "https://www.bls.gov/oes/special-requests/oesm25ma.zip",
     publisher: "U.S. Bureau of Labor Statistics — Occupational Employment and Wage Statistics",
     provenance: "public_real",
     fetchedAt: EVIDENCE_RETRIEVED_AT,
-    publishedAt: "2025-04-02",
+    publishedAt: "2026-05-15",
   },
 ];
 
 export const DEMO_PASSAGES: readonly Passage[] = [
   {
     id: "pg-restructure-2024",
-    sourceKey: "src-8k-2024-05-02",
+    sourceKey: "src-8k-2024-restructuring",
     exactText:
-      "The Company announced a restructuring program intended to align its cost structure with the size of its business, including a reduction of its global workforce by approximately 15 percent, or approximately 400 employees.",
-    locator: { form: "8-K", item: "2.05 — Costs Associated with Exit or Disposal Activities", filed: "2024-05-02" },
+      "Reduce global headcount by approximately 15%, which impacts roughly 400 Peloton team members.",
+    locator: {
+      form: "8-K",
+      item: "7.01 — Regulation FD Disclosure",
+      exhibit: "99.2 — Press Release Announcing Restructuring Plan",
+      accession: "0001639825-24-000049",
+      filed: "2024-05-02",
+    },
   },
   {
-    id: "pg-ceo-2024",
-    sourceKey: "src-8k-2024-05-02",
+    id: "pg-ceo-resign-2024",
+    sourceKey: "src-8k-2024-ceo",
     exactText:
-      "Barry McCarthy notified the Company of his decision to step down as Chief Executive Officer and President and to resign from the Board of Directors.",
-    locator: { form: "8-K", item: "5.02 — Departure of Directors or Certain Officers", filed: "2024-05-02" },
+      "On April 27, 2024, Barry McCarthy notified Peloton Interactive, Inc. (the “Company”) of his resignation from the Company’s Board of Directors (the “Board”) as a Class I director, effective April 28, 2024.",
+    locator: {
+      form: "8-K",
+      item: "5.02 — Departure of Directors or Certain Officers",
+      accession: "0001639825-24-000056",
+      filed: "2024-05-02",
+    },
+  },
+  {
+    id: "pg-ceo-transition-2024",
+    sourceKey: "src-8k-2024-ceo",
+    exactText:
+      "Effective as of the close of business on May 2, 2024, Mr. McCarthy will transition from President and Chief Executive Officer (“CEO”) of the Company to a non-executive, strategic advisory role.",
+    locator: {
+      form: "8-K",
+      item: "5.02 — Departure of Directors or Certain Officers",
+      accession: "0001639825-24-000056",
+      filed: "2024-05-02",
+    },
   },
   {
     id: "pg-restructure-2022",
-    sourceKey: "src-8k-2022-02-08",
-    exactText:
-      "The Company announced a restructuring plan that includes a reduction of approximately 2,800 positions globally, and the transition of John Foley from Chief Executive Officer to Executive Chair.",
-    locator: { form: "8-K", item: "2.05 / 5.02", filed: "2022-02-08" },
+    sourceKey: "src-8k-2022-restructuring",
+    exactText: "This will result in the reduction of approximately 2,800 global positions.",
+    locator: {
+      form: "8-K",
+      item: "7.01 — Regulation FD Disclosure",
+      exhibit: "99.2 — Press Release Announcing Restructuring Plan",
+      accession: "0001639825-22-000007",
+      filed: "2022-02-08",
+    },
   },
   {
-    id: "pg-indebtedness-fy2024",
-    sourceKey: "src-10k-fy2024",
+    id: "pg-ceo-2022",
+    sourceKey: "src-8k-2022-ceo",
     exactText:
-      "Our substantial level of indebtedness could adversely affect our financial condition and prevent us from fulfilling our obligations, and we may not be able to generate sufficient cash to service all of our indebtedness.",
-    locator: { form: "10-K", item: "1A — Risk Factors", period: "FY2024", filed: "2024-08-22" },
+      "On February 7, 2022, the Board appointed Barry McCarthy as the Chief Executive Officer and President of the Company to succeed John Foley, the Company’s Co-Founder and former Chief Executive Officer, in this role, and appointed Mr. Foley as Executive Chair of the Board, in each case, as of February 9, 2022 (the “CEO Commencement Date”).",
+    locator: {
+      form: "8-K",
+      item: "5.02 — Departure of Directors or Certain Officers",
+      accession: "0001639825-22-000014",
+      filed: "2022-02-08",
+    },
   },
   {
-    id: "pg-oews-nyc",
-    sourceKey: "src-bls-oews-2024",
+    id: "pg-indebtedness-fy2026",
+    sourceKey: "src-10k-fy2026",
     exactText:
-      "Software Developers (SOC 15-1252), New York–Newark–Jersey City metropolitan area: annual mean wage $166,010; 90th percentile annual wage $239,200.",
-    locator: { series: "OEWS 15-1252", area: "New York–Newark–Jersey City, NY-NJ-PA", reference: "May 2024" },
+      "As of June 30, 2026, we had approximately $1.3 billion aggregate principal amount in total indebtedness ($980.0 million of which was secured indebtedness) and approximately $100.0 million of available borrowing capacity under our revolving credit facility.",
+    locator: {
+      form: "10-K",
+      item: "1A — Risk Factors, under “Risks Related to Our Indebtedness”",
+      period: "FY2026 (fiscal year ended 2026-06-30)",
+      accession: "0001639825-26-000038",
+      filed: "2026-08-06",
+    },
+  },
+  {
+    // Not prose: the cell values of one row of a published spreadsheet,
+    // transcribed exactly as the file stores them (unformatted integers).
+    id: "pg-oews-nyc-2025",
+    sourceKey: "src-bls-oews-may2025",
+    exactText:
+      "AREA 35620 · AREA_TITLE New York-Newark-Jersey City, NY-NJ · OCC_CODE 15-1252 · OCC_TITLE Software Developers · TOT_EMP 121000 · A_MEAN 165870 · A_MEDIAN 166830 · A_PCT90 224590",
+    locator: {
+      series: "OEWS 15-1252 Software Developers",
+      area: "New York-Newark-Jersey City, NY-NJ (MSA 35620)",
+      reference: "May 2025",
+      file: "oesm25ma/MSA_M2025_dl.xlsx (row transcription, not a quoted sentence)",
+      released: "2026-05-15",
+    },
   },
 ];
 
@@ -238,9 +336,9 @@ export const DEMO_FINDINGS: readonly Finding[] = [
     agentKey: "employer.sec",
     kind: "restructuring_charge",
     severity: "high",
-    title: "Restructuring program and ~15% global workforce reduction disclosed",
+    title: "Restructuring plan and ~15% global headcount reduction disclosed",
     statement:
-      "The employer disclosed a restructuring program cutting approximately 400 roles, roughly 15% of its global workforce, in a filing dated 2024-05-02.",
+      "A Form 8-K filed 2024-05-02 (accession 0001639825-24-000049) furnishes a press release announcing a restructuring plan under which the company expects to reduce global headcount by approximately 15%, impacting roughly 400 team members.",
     confidence: 0.93,
     materiality: "material",
     passageIds: ["pg-restructure-2024"],
@@ -251,12 +349,12 @@ export const DEMO_FINDINGS: readonly Finding[] = [
     agentKey: "employer.sec",
     kind: "leadership_change",
     severity: "high",
-    title: "Chief Executive Officer departure disclosed in the same filing",
+    title: "Chief Executive Officer departure disclosed in a separate 8-K filed the same day",
     statement:
-      "The same filing discloses that the Chief Executive Officer notified the company of his decision to step down and resign from the Board.",
+      "A separate Form 8-K filed the same day (accession 0001639825-24-000056) discloses that on 2024-04-27 the Chief Executive Officer notified the company of his resignation from the Board, and that effective 2024-05-02 he moved from President and Chief Executive Officer to a non-executive advisory role.",
     confidence: 0.95,
     materiality: "material",
-    passageIds: ["pg-ceo-2024"],
+    passageIds: ["pg-ceo-resign-2024", "pg-ceo-transition-2024"],
     provenance: "public_real",
   },
   {
@@ -264,12 +362,12 @@ export const DEMO_FINDINGS: readonly Finding[] = [
     agentKey: "employer.sec",
     kind: "going_concern",
     severity: "medium",
-    title: "Substantial-indebtedness risk factor carried in the annual report",
+    title: "Indebtedness risk factor and a $1.3 billion debt balance in the latest annual report",
     statement:
-      "The annual report carries a risk factor stating that the level of indebtedness could adversely affect financial condition and that sufficient cash to service it may not be generated.",
+      "The Form 10-K for the fiscal year ended 2026-06-30, filed 2026-08-06 (accession 0001639825-26-000038), carries a risk factor under “Risks Related to Our Indebtedness” disclosing approximately $1.3 billion of total indebtedness, of which approximately $980.0 million was secured, and approximately $100.0 million of available revolving borrowing capacity. The filing states no going-concern qualification.",
     confidence: 0.9,
     materiality: "material",
-    passageIds: ["pg-indebtedness-fy2024"],
+    passageIds: ["pg-indebtedness-fy2026"],
     provenance: "public_real",
   },
   {
@@ -279,10 +377,10 @@ export const DEMO_FINDINGS: readonly Finding[] = [
     severity: "low",
     title: "A prior restructuring of ~2,800 positions is on the record",
     statement:
-      "A filing dated 2022-02-08 discloses an earlier restructuring plan cutting approximately 2,800 positions and a change of Chief Executive Officer. This is the second disclosed reduction cycle in the period reviewed.",
+      "A Form 8-K filed 2022-02-08 (accession 0001639825-22-000007) discloses an earlier restructuring plan resulting in the reduction of approximately 2,800 global positions. A separate Form 8-K filed the same day (accession 0001639825-22-000014) discloses that the Board appointed a new Chief Executive Officer and President and moved the outgoing Chief Executive Officer to Executive Chair. This is the second disclosed reduction cycle in the period reviewed.",
     confidence: 0.92,
     materiality: "contextual",
-    passageIds: ["pg-restructure-2022"],
+    passageIds: ["pg-restructure-2022", "pg-ceo-2022"],
     provenance: "public_real",
   },
   {
@@ -292,10 +390,10 @@ export const DEMO_FINDINGS: readonly Finding[] = [
     severity: "good",
     title: "Public wage data places the offer above the metro 90th percentile",
     statement:
-      "Federal wage statistics for software developers in this metropolitan area report a 90th-percentile annual wage of $239,200. The offer's recurring cash of $229,600 sits below that figure; the requested $259,840 sits above it. This series does not distinguish Staff level and is therefore weak evidence for this specific band.",
+      "May 2025 federal wage statistics for Software Developers (SOC 15-1252) in the New York-Newark-Jersey City, NY-NJ metropolitan area report an annual mean wage of $165,870 and a 90th-percentile annual wage of $224,590 across 121,000 jobs. The offer's recurring cash of $229,600 sits above that 90th-percentile figure, and the requested $259,840 sits further above it. This series does not distinguish Staff level and is therefore weak evidence for this specific band.",
     confidence: 0.44,
     materiality: "contextual",
-    passageIds: ["pg-oews-nyc"],
+    passageIds: ["pg-oews-nyc-2025"],
     provenance: "public_real",
   },
 ];
@@ -304,16 +402,137 @@ export const DEMO_FINDINGS: readonly Finding[] = [
  * A finding deliberately held back from the brief: it has no passage.
  * The renderer must drop it. Keeping one in the fixture is how we know the
  * "no citation, no render" rule is actually load-bearing and not decorative.
+ *
+ * It is marked "simulated", not "public_real": it is a control invented for
+ * this fixture and there is no document behind it. An unverifiable claim never
+ * carries a public_real label here, not even one the renderer will discard.
  */
 export const DEMO_UNCITED_FINDING: Finding = {
-  key: "f-uncited-glassdoor",
+  key: "f-uncited-control",
   agentKey: "employer.web",
   kind: "leverage_signal",
   severity: "high",
-  title: "Anonymous review-site chatter about attrition on the platform team",
-  statement: "Reported informally. No retrievable primary document.",
+  title: "Fixture control — a finding with no retrievable passage",
+  statement:
+    "Invented for this fixture to exercise the drop rule. No source, no passage, and it must never render.",
   confidence: 0.2,
   materiality: "contextual",
   passageIds: [],
-  provenance: "public_real",
+  provenance: "simulated",
 };
+
+/* ------------------------------------------------------------------ */
+/* Verification log — the audit trail behind the demo banner           */
+/* ------------------------------------------------------------------ */
+
+export type VerificationStatus = "verified" | "corrected" | "removed" | "reclassified";
+
+export interface VerificationRecord {
+  /** The passage this record covers, or null where the subject is a finding. */
+  readonly passageId: string | null;
+  readonly findingKey: string;
+  readonly status: VerificationStatus;
+  /** The document actually opened and read. Returned HTTP 200 on `checkedAt`. */
+  readonly sourceUrl: string;
+  readonly accession: string | null;
+  readonly filedAt: string | null;
+  readonly checkedAt: string;
+  /** What was wrong before, and what the check established. */
+  readonly note: string;
+}
+
+/**
+ * Every employer-evidence claim in this fixture, with what the 2026-08-27 check
+ * against EDGAR and the BLS OEWS data files established. No claim is carried at
+ * "public_real" without a row here.
+ */
+export const VERIFICATION_LOG: readonly VerificationRecord[] = [
+  {
+    passageId: "pg-restructure-2024",
+    findingKey: "f-restructure-2024",
+    status: "corrected",
+    sourceUrl: ARCHIVE("000163982524000049", "ptonpressreleaserestructur.htm"),
+    accession: "0001639825-24-000049",
+    filedAt: "2024-05-02",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "The underlying fact is real; the previous quote and attribution were not. The prior excerpt (“a reduction of its global workforce by approximately 15 percent, or approximately 400 employees”) does not appear in any Peloton filing, and the prior locator named Item 2.05 — this 8-K reports Items 2.02, 7.01 and 9.01, with the restructuring furnished as Exhibit 99.2 under Item 7.01. Replaced with the exact bullet from Exhibit 99.2.",
+  },
+  {
+    passageId: "pg-ceo-resign-2024",
+    findingKey: "f-ceo-2024",
+    status: "corrected",
+    sourceUrl: ARCHIVE("000163982524000056", "pton-20240427.htm"),
+    accession: "0001639825-24-000056",
+    filedAt: "2024-05-02",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "Real event, wrong quote and wrong filing. The departure is disclosed in a DIFFERENT 8-K from the restructuring one — same filing date, separate accession — so the previous claim that it was “the same filing” was false. Replaced with the exact Item 5.02 sentence.",
+  },
+  {
+    passageId: "pg-ceo-transition-2024",
+    findingKey: "f-ceo-2024",
+    status: "verified",
+    sourceUrl: ARCHIVE("000163982524000056", "pton-20240427.htm"),
+    accession: "0001639825-24-000056",
+    filedAt: "2024-05-02",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "Added so the finding's claim about the CEO and President role is carried by its own quoted span rather than inferred from the resignation sentence. Matched character-for-character in Item 5.02.",
+  },
+  {
+    passageId: "pg-restructure-2022",
+    findingKey: "f-restructure-2022",
+    status: "corrected",
+    sourceUrl: ARCHIVE("000163982522000007", "pressreleaseannouncingrest.htm"),
+    accession: "0001639825-22-000007",
+    filedAt: "2022-02-08",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "The 2,800-position figure is real; the previous sentence was a paraphrase that also folded in the CEO transition, which this document does not state in those terms. Locator corrected from Item “2.05 / 5.02” to Item 7.01 / Exhibit 99.2.",
+  },
+  {
+    passageId: "pg-ceo-2022",
+    findingKey: "f-restructure-2022",
+    status: "corrected",
+    sourceUrl: ARCHIVE("000163982522000014", "pton-20220205.htm"),
+    accession: "0001639825-22-000014",
+    filedAt: "2022-02-08",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "Split out of the merged 2022 quote. The CEO transition is disclosed under Item 5.02 of a separate 8-K filed the same day. Matched character-for-character.",
+  },
+  {
+    passageId: "pg-indebtedness-fy2026",
+    findingKey: "f-indebtedness",
+    status: "corrected",
+    sourceUrl: ARCHIVE("000163982526000038", "pton-20260630.htm"),
+    accession: "0001639825-26-000038",
+    filedAt: "2026-08-06",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "The previous quote was unverifiable: EDGAR full-text search for “substantial level of indebtedness” across this filer returns zero hits in any form, so no such sentence exists in any Peloton filing. Replaced with a real, quantified sentence from the indebtedness risk factor in the latest 10-K — which also moves the citation off the stale FY2024 report onto the current one.",
+  },
+  {
+    passageId: "pg-oews-nyc-2025",
+    findingKey: "f-oews",
+    status: "corrected",
+    sourceUrl: "https://www.bls.gov/oes/special-requests/oesm25ma.zip",
+    accession: null,
+    filedAt: "2026-05-15",
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "Both prior figures were wrong. The claimed May 2024 mean of $166,010 and 90th percentile of $239,200 match neither release: May 2024 is $161,090 / $220,780 and May 2025 is $165,870 / $224,590. Corrected to the current May 2025 row, read from MSA_M2025_dl.xlsx. Correcting the number reverses the comparison — recurring cash of $229,600 is ABOVE the 90th percentile, not below — so the statement was rewritten and now agrees with its own title. The area title is also “New York-Newark-Jersey City, NY-NJ”, not “NY-NJ-PA”, under the 2023 OMB delineations.",
+  },
+  {
+    passageId: null,
+    findingKey: "f-uncited-control",
+    status: "reclassified",
+    sourceUrl: "",
+    accession: null,
+    filedAt: null,
+    checkedAt: EVIDENCE_RETRIEVED_AT,
+    note:
+      "Carried provenance “public_real” with no passage and no source. It is a renderer control, not evidence; reclassified to “simulated” and reworded. The drop rule it exists to test is unaffected.",
+  },
+];

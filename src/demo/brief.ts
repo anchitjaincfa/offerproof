@@ -24,7 +24,8 @@ import {
 } from "./fixture";
 
 export const DEMO_BANNER_TEXT =
-  `Offer and candidate are simulated. Employer evidence is real, retrieved ${EVIDENCE_RETRIEVED_AT}.`;
+  `Offer and candidate are simulated. Employer evidence is real: every quoted passage below was ` +
+  `matched character-for-character against the cited SEC filing or BLS data file on ${EVIDENCE_RETRIEVED_AT}.`;
 
 /* ------------------------------------------------------------------ */
 /* Computation                                                         */
@@ -275,7 +276,7 @@ export const DEMO_QUESTIONS: readonly QuestionView[] = [
   {
     n: 7,
     group: "The employer",
-    question: "Who will this role report to in six months, given the CEO transition disclosed in the same filing?",
+    question: "Who will this role report to in six months, given the CEO transition disclosed in a separate filing the same day?",
     why: "Leadership change reliably propagates down two levels. Your hiring manager may not be your manager by the time your cliff arrives.",
     evidenceKey: "f-ceo-2024",
   },
