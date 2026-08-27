@@ -118,6 +118,25 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="mb-8 rounded-lg border border-accent/30 bg-accent-soft p-7">
+        <h2 className="mb-3 text-sm font-semibold text-accent-ink">How this works right now</h2>
+        <p className="mb-3 text-sm leading-relaxed text-ink-soft">
+          Offerproof is a <strong className="font-semibold text-ink">rules-based negotiation
+          calculator</strong>. It computes a scenario from the figures you give it and the sources
+          it cites, under assumptions it shows you. In its current deterministic mode,{" "}
+          <strong className="font-semibold text-ink">no AI model reviews or narrates your offer</strong> —
+          the arithmetic is plain, tested code, and the employer evidence is quoted from public records.
+        </p>
+        <p className="text-sm leading-relaxed text-ink-soft">
+          Two limits worth stating plainly. Public filings can establish what happened at a
+          company; they rarely establish what that company will pay for your role, level and
+          location — so where we lack compensation evidence for an axis, we say so rather than
+          implying a market-backed number. And the ask is a <em>policy</em>, not a prediction: we
+          do not forecast what you will settle at, because we have no outcome data yet to support
+          such a claim.
+        </p>
+      </section>
+
       <section className="rounded-lg border border-rule bg-paper-sunken p-7">
         <h2 className="mb-3 text-sm font-semibold">What we will not do</h2>
         <ul className="space-y-2 text-sm leading-relaxed text-ink-soft">
@@ -131,7 +150,9 @@ export default function Home() {
       <footer className="mt-14 border-t border-rule pt-8 text-xs leading-relaxed text-ink-faint">
         <p className="mb-2">
           Offerproof is a pilot. It provides compensation research and negotiation
-          coaching. It is not legal, tax, or financial advice, and it is not a law firm.
+          coaching. It is not legal, tax, or financial advice, it is not a law firm, and it does
+          not independently determine what your offer is worth — it calculates a scenario from
+          the inputs and disclosed assumptions shown on each page.
         </p>
         <p>© 2026 Offerproof</p>
       </footer>
