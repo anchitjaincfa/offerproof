@@ -1,5 +1,6 @@
-# Negative controls. This workflow PASSES only when three deliberate breakages
-# each FAIL in the correct stage. Scheduled so the safety net cannot silently rot.
+# Negative controls. Each probe proves (1) the baseline passes, (2) one deliberate
+# mutation, (3) the exact intended failure. A probe that only observes the current
+# state proves nothing — two of these previously did exactly that.
 name: probes
 on:
   workflow_dispatch: {}
@@ -7,22 +8,59 @@ on:
 jobs:
   probes:
     runs-on: ubuntu-latest
+    env:
+      # Populate every non-target value, so each probe isolates ONE cause.
+      DATABASE_URL: 'postgresql://u:p@example.test/db'
+      SESSION_PEPPER: '0000000000000000000000000000000000000000000000000000000000000000'
+      MAGIC_LINK_PEPPER: '1111111111111111111111111111111111111111111111111111111111111111'
+      APP_ORIGIN: 'https://example.test'
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: '22.x', cache: npm }
       - run: npm ci
-      - name: Probe 1 — an unresolved import MUST fail typecheck
+
+      - name: Probe 1 — an unresolved import must fail typecheck with TS2307
         run: |
+          npm run typecheck || { echo "BASELINE BROKEN: typecheck already fails"; exit 1; }
           echo "import { nope } from '@/does/not/exist'; export const x = nope;" > src/__probe.ts
-          if npm run typecheck; then echo "PROBE 1 FAILED: typecheck passed a broken import"; exit 1; fi
-          rm src/__probe.ts; echo "probe 1 OK"
-      - name: Probe 2 — a missing runtime env var MUST fail config validation
+          set +e; OUT=$(npm run typecheck 2>&1); CODE=$?; set -e
+          rm -f src/__probe.ts
+          [ $CODE -ne 0 ] || { echo "PROBE 1 FAILED: typecheck accepted a broken import"; exit 1; }
+          echo "$OUT" | grep -q "TS2307" || { echo "PROBE 1 FAILED: wrong diagnostic"; echo "$OUT" | tail -5; exit 1; }
+          npm run typecheck || { echo "PROBE 1 FAILED: not restored"; exit 1; }
+          echo "probe 1 OK — TS2307 raised, baseline restored"
+
+      - name: Probe 2 — blanking ONE required var must fail env validation for THAT var
         run: |
-          if node -e "process.env.SESSION_PEPPER='';require('./scripts/validate-env.cjs')" 2>/dev/null; then
-            echo "PROBE 2 FAILED: env validation accepted an empty pepper"; exit 1; fi
-          echo "probe 2 OK"
-      - name: Probe 3 — a removed smoke sentinel MUST fail the smoke assertion
+          node scripts/validate-env.cjs || { echo "BASELINE BROKEN: full env rejected"; exit 1; }
+          set +e
+          OUT=$(SESSION_PEPPER= node -e "require('./scripts/validate-env.cjs').validate()" 2>&1); CODE=$?
+          set -e
+          [ $CODE -ne 0 ] || { echo "PROBE 2 FAILED: empty pepper accepted"; exit 1; }
+          echo "$OUT" | grep -q "SESSION_PEPPER" || { echo "PROBE 2 FAILED: blamed the wrong var: $OUT"; exit 1; }
+          echo "$OUT" | grep -q "DATABASE_URL" && { echo "PROBE 2 FAILED: other vars also missing — not isolated"; exit 1; }
+          echo "probe 2 OK — only SESSION_PEPPER blamed"
+
+      - name: Probe 3 — removing the sentinel must fail the smoke assertion
         run: |
-          if grep -rq 'data-smoke-sentinel' src/app/page.tsx; then echo "probe 3 OK (sentinel present)";
-          else echo "PROBE 3 FAILED: sentinel already absent from main"; exit 1; fi
+          grep -q 'data-smoke-sentinel' src/app/page.tsx || { echo "BASELINE BROKEN: no sentinel"; exit 1; }
+          npm run build >/dev/null 2>&1 || { echo "BASELINE BROKEN: build fails"; exit 1; }
+          cp src/app/page.tsx /tmp/page.bak
+          sed -i 's/data-smoke-sentinel//' src/app/page.tsx
+          set +e
+          npm run build >/dev/null 2>&1
+          grep -q 'data-smoke-sentinel' .next/server/app/index.html 2>/dev/null
+          FOUND=$?
+          set -e
+          cp /tmp/page.bak src/app/page.tsx
+          [ $FOUND -ne 0 ] || { echo "PROBE 3 FAILED: sentinel still rendered after removal"; exit 1; }
+          grep -q 'data-smoke-sentinel' src/app/page.tsx || { echo "PROBE 3 FAILED: not restored"; exit 1; }
+          echo "probe 3 OK — sentinel absence detected, baseline restored"
+
+      - name: Probe 4 — a v3 Tailwind directive must not silently produce styles
+        run: |
+          grep -q '@import "tailwindcss"' src/app/globals.css || { echo "BASELINE BROKEN: not v4"; exit 1; }
+          grep -q '@tailwind base' src/app/globals.css && { echo "PROBE 4 FAILED: v3 directive present"; exit 1; }
+          test ! -f tailwind.config.ts || { echo "PROBE 4 FAILED: v3 config present"; exit 1; }
+          echo "probe 4 OK — Tailwind v4 wiring intact"
