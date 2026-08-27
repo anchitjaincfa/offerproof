@@ -13,7 +13,7 @@ const PILLARS = [
   },
   {
     k: "03",
-    h: "The questions they hope you won't ask",
+    h: "The questions they hope you won’t ask",
     p: "Twelve questions tuned to this employer and this offer, plus rebuttals to the eight deflections every recruiter uses.",
   },
 ];
@@ -54,7 +54,7 @@ export default function Home() {
           before you sign.
         </h1>
         <p className="mt-6 max-w-2xl text-lg leading-relaxed text-ink-soft">
-          You get one shot at the number, and you're negotiating against someone who
+          You get one shot at the number, and you’re negotiating against someone who
           does this every day and knows what the band actually is. Offerproof reads
           your offer, researches the employer against public records, and hands you an
           exact counteroffer you can defend — in 48 hours.
@@ -101,19 +101,19 @@ export default function Home() {
       </section>
 
       <section className="border-t border-rule py-14">
-        <h2 className="font-display text-3xl tracking-tight">Why this doesn't exist yet</h2>
+        <h2 className="font-display text-3xl tracking-tight">Why this doesn’t exist yet</h2>
         <div className="mt-6 grid gap-8 sm:grid-cols-2">
           <p className="text-sm leading-relaxed text-ink-soft">
             The market is barbelled. On one end, AI script generators that will happily
             write you a confident email built on nothing. On the other, excellent human
-            negotiation practices charging $2,250 to $11,000 — and most of them won't
+            negotiation practices charging $2,250 to $11,000 — and most of them won’t
             take you under $130K, or under $400K.
           </p>
           <p className="text-sm leading-relaxed text-ink-soft">
             Nobody sits in the middle, and nobody combines all three things that matter:
             what the role actually pays, what shape the employer is actually in, and
             someone who will help you execute. The employer half runs on free public
-            records. That's the gap.
+            records. That’s the gap.
           </p>
         </div>
       </section>
