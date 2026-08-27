@@ -1,23 +1,29 @@
 import { describe, expect, it } from "vitest";
-import type { VestingSchedule } from "@/contracts/offer";
 import { money, toUnits } from "@/domain/money/money";
 import { makeEquity } from "@/domain/normalize/fixtures";
 import {
   AMT_2026,
   TYPICAL_409A_DISCOUNT,
+  VESTING_FRACTION_TOLERANCE,
   accelerationRisk,
   amtExposure,
   equityNpv,
   equityNpvFromTerms,
   impliedFourOhNineA,
   valuationBasisGap,
+  monthlyVesting,
+  validateVestingSchedule,
   vestedFractionAt,
   vestingByYear,
 } from "./equity";
+import {
+  BACKLOADED_4Y as BACKLOADED,
+  INCOMPLETE_TRANCHES,
+  MONTHLY_WITH_CLIFF,
+  QUARTERLY_4Y,
+  STANDARD_4Y as STANDARD,
+} from "./fixtures";
 import { DEFAULT_SCENARIOS } from "./types";
-
-const STANDARD: VestingSchedule = { totalMonths: 48, cliffMonths: 12, backloaded: false, acceleration: "double_trigger" };
-const BACKLOADED: VestingSchedule = { ...STANDARD, backloaded: true };
 
 describe("preferred vs 409A — the gap is the product", () => {
   it("states the discount and what the headline overstates", () => {
@@ -65,27 +71,87 @@ describe("preferred vs 409A — the gap is the product", () => {
   });
 });
 
-describe("vesting", () => {
+describe("vesting schedules", () => {
+  it("rejects a schedule whose tranches do not release the whole grant", () => {
+    // 0.25 + 0.65 = 0.90. A tenth of the grant would vest nowhere at all.
+    expect(() => validateVestingSchedule(INCOMPLETE_TRANCHES)).toThrow(/sum to/);
+    expect(() => monthlyVesting(INCOMPLETE_TRANCHES)).toThrow(RangeError);
+    expect(() => vestingByYear(INCOMPLETE_TRANCHES, 4)).toThrow(RangeError);
+  });
+
+  it("accepts every well-formed schedule and confirms the fractions sum to one", () => {
+    for (const v of [STANDARD, BACKLOADED, QUARTERLY_4Y, MONTHLY_WITH_CLIFF]) {
+      expect(() => validateVestingSchedule(v)).not.toThrow();
+      const total = v.tranches.reduce((a, t) => a + t.fractionOfGrant, 0);
+      expect(Math.abs(total - 1)).toBeLessThanOrEqual(VESTING_FRACTION_TOLERANCE);
+      const monthly = monthlyVesting(v);
+      expect(monthly.value).toHaveLength(v.totalMonths);
+      expect(monthly.value.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+    }
+  });
+
+  it("rejects structurally impossible schedules", () => {
+    expect(() => validateVestingSchedule({ ...STANDARD, tranches: [] })).toThrow(RangeError);
+    expect(() => validateVestingSchedule({ ...STANDARD, cliffMonths: 60 })).toThrow(RangeError);
+    expect(() =>
+      validateVestingSchedule({
+        ...STANDARD,
+        tranches: [{ startMonth: 12, endMonth: 96, cadence: "monthly", fractionOfGrant: 1 }],
+      }),
+    ).toThrow(/past totalMonths/);
+    expect(() =>
+      validateVestingSchedule({
+        ...STANDARD,
+        tranches: [{ startMonth: 24, endMonth: 12, cadence: "monthly", fractionOfGrant: 1 }],
+      }),
+    ).toThrow(/ends before it starts/);
+  });
+
   it("vests nothing before the cliff and the whole cliff tranche on it", () => {
     expect(vestedFractionAt(STANDARD, 11).value).toBe(0);
-    expect(vestedFractionAt(STANDARD, 12).value).toBeCloseTo(0.25, 10);
-    expect(vestedFractionAt(STANDARD, 24).value).toBeCloseTo(0.5, 10);
-    expect(vestedFractionAt(STANDARD, 60).value).toBeCloseTo(1, 10);
+    expect(vestedFractionAt(STANDARD, 12).value).toBeCloseTo(0.25, 9);
+    expect(vestedFractionAt(STANDARD, 24).value).toBeCloseTo(0.5, 9);
+    expect(vestedFractionAt(STANDARD, 60).value).toBeCloseTo(1, 9);
     expect(vestedFractionAt(STANDARD, 6).caveats.join(" ")).toContain("forfeits");
+  });
+
+  it("defers pre-cliff accrual to the cliff month instead of dropping it", () => {
+    // A cliff DELAYS vesting; it does not cancel it. Months 1-11 accrue nothing
+    // visible, and the whole first year lands at month 12.
+    const monthly = monthlyVesting(MONTHLY_WITH_CLIFF).value;
+    for (let i = 0; i < 11; i++) expect(monthly[i]).toBe(0);
+    expect(monthly[11]).toBeCloseTo(12 / 48, 9);
+    expect(monthly.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+    expect(monthlyVesting(MONTHLY_WITH_CLIFF).caveats.join(" ")).toContain("cliff");
   });
 
   it("spreads a standard grant evenly across four years", () => {
     const s = vestingByYear(STANDARD, 4).value;
     expect(s.map((x) => Number(x.toFixed(6)))).toEqual([0.25, 0.25, 0.25, 0.25]);
-    expect(s.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
+    expect(s.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
   });
 
-  it("puts 80% of a backloaded grant behind year three, and says so", () => {
+  it("expands a quarterly cadence to four releases a year", () => {
+    const monthly = monthlyVesting(QUARTERLY_4Y).value;
+    expect(monthly[14]).toBeCloseTo(0.75 / 12, 9); // month 15
+    expect(monthly[15]).toBe(0); // month 16 — nothing between quarters
+    expect(vestingByYear(QUARTERLY_4Y, 4).value.map((x) => Number(x.toFixed(6)))).toEqual([
+      0.25, 0.25, 0.25, 0.25,
+    ]);
+  });
+
+  it("computes a real backloaded curve and names it", () => {
     const r = vestingByYear(BACKLOADED, 4);
-    expect(r.value).toEqual([0.05, 0.15, 0.4, 0.4]);
-    expect(r.caveats.join(" ")).toContain("80%");
-    expect(vestedFractionAt(BACKLOADED, 24).value).toBeCloseTo(0.2, 10);
-    expect(vestedFractionAt(BACKLOADED, 18).value).toBeCloseTo(0.125, 10);
+    expect([...r.value]).toEqual([0.05, 0.15, 0.4, 0.4]);
+    expect(r.caveats.join(" ")).toContain("Backloaded: 40%");
+    // Discrete tranches, so nothing vests between the annual releases.
+    expect(vestedFractionAt(BACKLOADED, 18).value).toBeCloseTo(0.05, 9);
+    expect(vestedFractionAt(BACKLOADED, 24).value).toBeCloseTo(0.2, 9);
+    expect(vestedFractionAt(BACKLOADED, 36).value).toBeCloseTo(0.6, 9);
+  });
+
+  it("does not call an even schedule backloaded", () => {
+    expect(vestingByYear(STANDARD, 4).caveats.join(" ")).not.toContain("Backloaded");
   });
 
   it("ranks acceleration terms, treating silence as the worst case", () => {
@@ -193,7 +259,7 @@ describe("four-year NPV", () => {
     const flat = equityNpv(base);
     const back = equityNpv({ ...base, vesting: BACKLOADED });
     expect(back.value.detail.base.perYear[0]!.micros).toBeLessThan(flat.value.detail.base.perYear[0]!.micros);
-    expect(back.caveats.join(" ")).toContain("80%");
+    expect(back.caveats.join(" ")).toContain("Backloaded");
   });
 
   it("says out loud when the horizon does not cover the grant", () => {
@@ -233,6 +299,7 @@ describe("equityNpvFromTerms refuses what it cannot value", () => {
   it("returns equity_value_unknown for missing units, vesting, or instrument", () => {
     expect(equityNpvFromTerms(makeEquity({ units: null })).state).toBe("equity_value_unknown");
     expect(equityNpvFromTerms(makeEquity({ vesting: null })).state).toBe("equity_value_unknown");
+    expect(equityNpvFromTerms(makeEquity({ vesting: INCOMPLETE_TRANCHES })).state).toBe("equity_value_unknown");
     expect(equityNpvFromTerms(makeEquity({ instrument: "none" })).state).toBe("equity_value_unknown");
   });
 });

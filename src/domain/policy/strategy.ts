@@ -11,6 +11,7 @@ import { timesCount } from "@/domain/quantity/count";
 import { type Allocation, allocate } from "./allocation";
 import { CALC, CONSTRAINT } from "./constraints";
 import {
+  FULLY_PRICED,
   type PolicyInputs,
   evidenceConfidenceOf,
   policyAggressivenessOf,
@@ -49,6 +50,7 @@ function pickVerdict(args: {
   counterReachesMinimum: boolean;
   hasAsk: boolean;
   stretchAnchor: boolean;
+  fullyPriced: boolean;
   constraints: string[];
 }): Verdict {
   const { inputs, offerBelowMinimum, counterReachesMinimum, hasAsk, stretchAnchor, constraints } = args;
@@ -72,6 +74,9 @@ function pickVerdict(args: {
   if (offerBelowMinimum || stretchAnchor) return "counter_hard";
   if (hasAsk) return "counter";
   if (inputs.offer.equityValueState === "equity_value_unknown") return "counter";
+  // An offer with an unpriced component cannot be accepted, because nobody yet
+  // knows what is being accepted. The counter is a request for the number.
+  if (!args.fullyPriced) return "counter";
   return "accept";
 }
 
@@ -105,6 +110,26 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
       `The stated recurring minimum (${formatUSD(M)}) exceeds the stated recurring target (${formatUSD(T)}). ` +
         "Both cannot be satisfied; the minimum is treated as binding and the target as advisory.",
     );
+  }
+
+  const completeness = inputs.completeness ?? FULLY_PRICED;
+  if (!completeness.isFullyPriced) {
+    constraints.push(CONSTRAINT.OFFER_NOT_FULLY_PRICED);
+    for (const kind of completeness.unknownComponentKinds) {
+      constraints.push(`${CONSTRAINT.OFFER_NOT_FULLY_PRICED}:${kind}`);
+    }
+    uncertainties.push(
+      `The offer names ${completeness.unknownComponentKinds.join(", ")} without a parseable amount. ` +
+        "Those components are counted as zero in every total below and are NOT known to be zero. " +
+        "Get the figures before treating any gap here as real.",
+    );
+    if (completeness.recurringCashIsLowerBound) {
+      constraints.push(CONSTRAINT.RECURRING_IS_LOWER_BOUND);
+      uncertainties.push(
+        "Recurring cash is a LOWER bound, so the target gap and every ask derived from it are UPPER bounds.",
+      );
+    }
+    if (completeness.oneTimeCashIsLowerBound) constraints.push(CONSTRAINT.ONE_TIME_IS_LOWER_BOUND);
   }
 
   if (offer.equityValueState === "equity_value_unknown") {
@@ -257,6 +282,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     counterReachesMinimum,
     hasAsk,
     stretchAnchor,
+    fullyPriced: completeness.isFullyPriced,
     constraints,
   });
 
@@ -293,6 +319,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
       askOneTime,
       askUnits,
       minimumBinds: offerBelowMinimum,
+      unpricedComponentKinds: completeness.unknownComponentKinds,
     }),
     constraintsApplied: uniqueSorted(constraints),
     stretchAnchor,

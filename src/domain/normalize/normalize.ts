@@ -1,4 +1,4 @@
-import { AXIS_OF, type Money } from "@/contracts/money";
+import { AXIS_OF, type ComponentKind, type Money } from "@/contracts/money";
 import type { EquityTerms, OfferComponent, ParsedOffer } from "@/contracts/offer";
 import type { NormalizedOffer } from "@/contracts/policy";
 import { add, money, moneyFromDecimal, scale, sum, toUnits } from "@/domain/money/money";
@@ -24,30 +24,61 @@ export interface NormalizationNote {
   readonly detail: string;
 }
 
+/**
+ * What the normalizer could NOT price.
+ *
+ * A component whose value is `unknown` is not zero. Folding it in as zero would
+ * understate the offer, overstate the gap, and inflate every downstream ask —
+ * the exact class of error this product cannot afford to make. So the unknowns
+ * are named, and the totals they touch are marked as LOWER BOUNDS.
+ */
+export interface OfferCompleteness {
+  readonly unknownComponentKinds: readonly ComponentKind[];
+  readonly recurringCashIsLowerBound: boolean;
+  readonly oneTimeCashIsLowerBound: boolean;
+  readonly isFullyPriced: boolean;
+}
+
 export interface NormalizeResult {
   readonly normalized: NormalizedOffer;
+  readonly completeness: OfferCompleteness;
   readonly notes: readonly NormalizationNote[];
 }
 
-function sumAmounts(components: readonly OfferComponent[], predicate: (c: OfferComponent) => boolean): Money {
-  // Reduce in a fixed order over a filtered copy so that reordering the input
-  // array cannot change the result. Money addition is exact, so the sum is
-  // order-independent by construction; the copy just makes that explicit.
-  return sum(components.filter(predicate).flatMap((c) => (c.amount ? [c.amount] : [])));
+function absoluteAmount(c: OfferComponent): Money | null {
+  return c.value.mode === "absolute" ? c.value.amount : null;
+}
+
+function sumAmounts(
+  components: readonly OfferComponent[],
+  predicate: (c: OfferComponent) => boolean,
+): Money {
+  // Filter into a copy first so that reordering the input array cannot change the
+  // result. Money addition is exact, so the sum is order-independent regardless;
+  // the copy just makes that property visible rather than incidental.
+  return sum(
+    components.filter(predicate).flatMap((c) => {
+      const amount = absoluteAmount(c);
+      return amount ? [amount] : [];
+    }),
+  );
 }
 
 /** The NEW employer's target bonus percentage, expressed 0..1. */
 function resolveBonusPct(components: readonly OfferComponent[], baseSalary: Money): number {
   const bonus = components.find((c) => c.kind === "target_bonus");
   if (!bonus) return 0;
-  if (bonus.percentOfBase !== null && Number.isFinite(bonus.percentOfBase)) {
-    return Math.max(0, bonus.percentOfBase);
+  switch (bonus.value.mode) {
+    case "percent_of_base":
+      return Number.isFinite(bonus.value.percentOfBase) ? Math.max(0, bonus.value.percentOfBase) : 0;
+    case "absolute":
+      // An absolute target bonus is expressed as a share of base so the rest of
+      // the system has one representation to reason about.
+      return baseSalary.micros > 0n ? Math.max(0, toUnits(bonus.value.amount) / toUnits(baseSalary)) : 0;
+    case "unknown":
+      // Deliberately zero HERE, and loudly reported by the caller. See OfferCompleteness.
+      return 0;
   }
-  // Fall back to an absolute target bonus expressed as a share of base.
-  if (bonus.amount && baseSalary.micros > 0n) {
-    return Math.max(0, toUnits(bonus.amount) / toUnits(baseSalary));
-  }
-  return 0;
 }
 
 function equityState(
@@ -150,6 +181,24 @@ export function normalizeOfferWithNotes(
   const expectedBonus = scale(baseSalary, bonusPct * attainmentPrior);
   const recurringCash = add(add(baseSalary, fixedRecurring), expectedBonus);
 
+  // Which components could not be priced, and which totals they poison.
+  const unknown = components.filter((c) => c.value.mode === "unknown");
+  const unknownComponentKinds = [...new Set(unknown.map((c) => c.kind))].sort();
+  for (const kind of unknownComponentKinds) {
+    notes.push({
+      code: `component_value_unknown:${kind}`,
+      detail:
+        `The offer names a "${kind}" component but states no amount or percentage that could be parsed. ` +
+        "It is counted as zero in the totals and flagged here; it is NOT known to be zero.",
+    });
+  }
+  const completeness: OfferCompleteness = {
+    unknownComponentKinds,
+    recurringCashIsLowerBound: unknown.some((c) => AXIS_OF[c.kind] === "A_recurring_cash"),
+    oneTimeCashIsLowerBound: unknown.some((c) => AXIS_OF[c.kind] === "B_one_time_cash"),
+    isFullyPriced: unknownComponentKinds.length === 0,
+  };
+
   if (baseSalary.micros === 0n) {
     notes.push({ code: "no_base_salary_parsed", detail: "No base salary component was found in the offer." });
   }
@@ -174,20 +223,36 @@ export function normalizeOfferWithNotes(
       equityValue: equity.value,
       equityValueState: equity.state,
     },
+    completeness,
     notes,
   };
 }
 
-/** Convenience for tests and callers building offers by hand. */
+/**
+ * Convenience constructor for offers built by hand.
+ *
+ * A string amount is what comes off a document, a form, an API or the database,
+ * and is parsed with `moneyFromDecimal` so it never crosses a float. Passing
+ * neither an amount nor a percentage produces `mode: "unknown"` — the honest
+ * representation of "the letter mentions this but does not price it".
+ */
 export function component(
-  kind: OfferComponent["kind"],
+  kind: ComponentKind,
   amount: number | string | null,
   percentOfBase: number | null = null,
   notes: string | null = null,
 ): OfferComponent {
-  // A string comes from a document, a form, an API or the DB, and must never
-  // cross a float on its way in — moneyFromDecimal parses it exactly.
-  const parsed =
-    amount === null ? null : typeof amount === "string" ? moneyFromDecimal(amount) : money(amount);
-  return { kind, amount: parsed, percentOfBase, notes };
+  if (percentOfBase !== null) {
+    return { kind, value: { mode: "percent_of_base", percentOfBase }, notes };
+  }
+  if (amount === null) {
+    return { kind, value: { mode: "unknown" }, notes };
+  }
+  const parsed = typeof amount === "string" ? moneyFromDecimal(amount) : money(amount);
+  return { kind, value: { mode: "absolute", amount: parsed }, notes };
+}
+
+/** An explicitly unpriced component: named in the letter, but with no number. */
+export function unpricedComponent(kind: ComponentKind, notes: string | null = null): OfferComponent {
+  return { kind, value: { mode: "unknown" }, notes };
 }

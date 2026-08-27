@@ -1,5 +1,6 @@
 import type { Money } from "@/contracts/money";
 import type { EvidenceInterval, NormalizedOffer, UserPreferences } from "@/contracts/policy";
+import type { OfferCompleteness } from "@/domain/normalize/normalize";
 import { add, divideBy, scale, sub } from "@/domain/money/money";
 
 export type CeilingPercentile = "p50" | "p75";
@@ -70,7 +71,21 @@ export interface PolicyInputs {
   readonly hardDisqualifiers?: readonly Disqualifier[];
   readonly walkOverride?: { readonly reason: string } | null;
   readonly batna?: BatnaContext | null;
+  /**
+   * What the normalizer could not price. An unpriced component is not a zero, so
+   * the totals it touches are lower bounds and the gap computed from them is an
+   * UPPER bound. Left absent, the offer is assumed fully priced.
+   */
+  readonly completeness?: OfferCompleteness | null;
 }
+
+/** An offer with nothing missing — the default when a caller supplies no completeness. */
+export const FULLY_PRICED: OfferCompleteness = {
+  unknownComponentKinds: [],
+  recurringCashIsLowerBound: false,
+  oneTimeCashIsLowerBound: false,
+  isFullyPriced: true,
+};
 
 /** Mechanics of the NEW employer. Never the current one's. */
 export function newEmployerMechanics(inputs: PolicyInputs): EmployerMechanics {

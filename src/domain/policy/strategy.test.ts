@@ -240,6 +240,43 @@ describe("minimum semantics", () => {
   });
 });
 
+describe("an offer that is not fully priced", () => {
+  const completeness = {
+    unknownComponentKinds: ["target_bonus"] as const,
+    recurringCashIsLowerBound: true,
+    oneTimeCashIsLowerBound: false,
+    isFullyPriced: false,
+  };
+
+  it("names the unpriced components and says the gap is an upper bound", () => {
+    const d = decideStrategy(inputs({ completeness }));
+    expect(d.constraintsApplied).toContain(CONSTRAINT.OFFER_NOT_FULLY_PRICED);
+    expect(d.constraintsApplied).toContain(`${CONSTRAINT.OFFER_NOT_FULLY_PRICED}:target_bonus`);
+    expect(d.constraintsApplied).toContain(CONSTRAINT.RECURRING_IS_LOWER_BOUND);
+    expect(d.uncertainties.join(" ")).toContain("NOT known to be zero");
+    expect(d.uncertainties.join(" ")).toContain("UPPER bounds");
+  });
+
+  it("cannot accept an offer nobody has fully priced", () => {
+    // No gap at all, so the ask would otherwise be an accept.
+    const offer = normalized({ baseSalary: money(300_000), recurringCash: money(354_000) });
+    const clean = decideStrategy(inputs({ offer }));
+    expect(clean.verdict).toBe("accept");
+
+    const murky = decideStrategy(inputs({ offer, completeness }));
+    expect(murky.verdict).toBe("counter");
+    const item = murky.askLadder.find((x) => x.label === "Unpriced components")!;
+    expect(item).toBeDefined();
+    expect(item.tier).toBe("must_have");
+    expect(item.detail).toContain("target_bonus");
+  });
+
+  it("treats an absent completeness input as fully priced", () => {
+    const d = decideStrategy(inputs());
+    expect(d.constraintsApplied).not.toContain(CONSTRAINT.OFFER_NOT_FULLY_PRICED);
+  });
+});
+
 describe("scores stay separate", () => {
   it("evidence confidence tracks the data and ignores the posture", () => {
     const thin = decideStrategy({ ...inputs(), evidence: evidence({ baseSalary: interval(210_000, 232_000, 250_000, { n: 3, mappingConfidence: 0.4 }) }) });

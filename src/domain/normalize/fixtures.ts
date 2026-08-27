@@ -1,4 +1,4 @@
-import type { EquityTerms, ParsedOffer } from "@/contracts/offer";
+import { STANDARD_4Y_1Y_CLIFF, type EquityTerms, type ParsedOffer } from "@/contracts/offer";
 import { component } from "./normalize";
 
 /**
@@ -29,7 +29,7 @@ export function makeEquity(overrides: Partial<EquityTerms> = {}): EquityTerms {
     strike: null,
     quotedValue: null,
     quotedBasis: null,
-    vesting: { totalMonths: 48, cliffMonths: 12, backloaded: false, acceleration: "double_trigger" },
+    vesting: { ...STANDARD_4Y_1Y_CLIFF, acceleration: "double_trigger" },
     ...overrides,
   };
 }

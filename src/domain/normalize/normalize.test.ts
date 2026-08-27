@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { money, toUnits } from "@/domain/money/money";
 import { makeEquity, makeOffer } from "./fixtures";
-import { component, normalizeOffer, normalizeOfferWithNotes } from "./normalize";
+import { component, normalizeOffer, normalizeOfferWithNotes, unpricedComponent } from "./normalize";
 
 describe("normalizeOffer — recurring cash", () => {
   it("folds base + fixed recurring + expected bonus into one recurring number", () => {
@@ -85,6 +85,55 @@ describe("normalizeOffer — one-time cash", () => {
     expect(backward.recurringCash.micros).toBe(forward.recurringCash.micros);
     expect(backward.oneTimeCash.micros).toBe(forward.oneTimeCash.micros);
     expect(backward.bonusPct).toBeCloseTo(forward.bonusPct, 12);
+  });
+});
+
+describe("normalizeOffer — components the letter does not price", () => {
+  it("reports an unpriced recurring component instead of silently calling it zero", () => {
+    // "You will be eligible for an annual bonus" with no percentage. Folding that
+    // in as zero understates the offer, overstates the gap, and inflates the ask.
+    const offer = makeOffer({
+      components: [component("base_salary", 200_000), unpricedComponent("target_bonus", "eligible, amount unstated")],
+    });
+    const { normalized, completeness, notes } = normalizeOfferWithNotes(offer, 0.9);
+    expect(normalized.bonusPct).toBe(0);
+    expect(normalized.recurringCash.micros).toBe(money(200_000).micros);
+    expect(completeness.isFullyPriced).toBe(false);
+    expect(completeness.unknownComponentKinds).toEqual(["target_bonus"]);
+    expect(completeness.recurringCashIsLowerBound).toBe(true);
+    expect(completeness.oneTimeCashIsLowerBound).toBe(false);
+    expect(notes.map((x) => x.code)).toContain("component_value_unknown:target_bonus");
+    expect(notes.find((x) => x.code === "component_value_unknown:target_bonus")!.detail).toContain(
+      "NOT known to be zero",
+    );
+  });
+
+  it("marks the one-time pool as a lower bound when a B-axis component is unpriced", () => {
+    const offer = makeOffer({
+      components: [component("base_salary", 200_000), unpricedComponent("relocation")],
+    });
+    const { completeness } = normalizeOfferWithNotes(offer, 0.9);
+    expect(completeness.oneTimeCashIsLowerBound).toBe(true);
+    expect(completeness.recurringCashIsLowerBound).toBe(false);
+  });
+
+  it("reports a fully priced offer as fully priced", () => {
+    const { completeness } = normalizeOfferWithNotes(makeOffer(), 0.9);
+    expect(completeness.isFullyPriced).toBe(true);
+    expect(completeness.unknownComponentKinds).toHaveLength(0);
+  });
+
+  it("deduplicates and sorts the unpriced kinds so ordering is never load-bearing", () => {
+    const parts = [
+      component("base_salary", 200_000),
+      unpricedComponent("relocation"),
+      unpricedComponent("target_bonus"),
+      unpricedComponent("relocation"),
+    ];
+    const forward = normalizeOfferWithNotes(makeOffer({ components: parts }), 0.9).completeness;
+    const backward = normalizeOfferWithNotes(makeOffer({ components: [...parts].reverse() }), 0.9).completeness;
+    expect([...forward.unknownComponentKinds]).toEqual(["relocation", "target_bonus"]);
+    expect([...backward.unknownComponentKinds]).toEqual([...forward.unknownComponentKinds]);
   });
 });
 

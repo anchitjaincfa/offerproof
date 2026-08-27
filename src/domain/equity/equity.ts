@@ -1,5 +1,5 @@
 import type { Money } from "@/contracts/money";
-import type { EquityTerms, VestingSchedule } from "@/contracts/offer";
+import type { EquityTerms, VestingCadence, VestingSchedule, VestingTranche } from "@/contracts/offer";
 import { ZERO, add, atLeastZero, divideBy as dividedByRate, formatUSD, money, scale, sub, toUnits } from "@/domain/money/money";
 import { perCount, timesCount } from "@/domain/quantity/count";
 import type { FilingStatus } from "@/domain/tax/types";
@@ -100,70 +100,162 @@ export function impliedFourOhNineA(
   );
 }
 
-/** Amazon-style backloading for a standard four-year grant. */
-const BACKLOADED_4Y = [0.05, 0.15, 0.4, 0.4] as const;
+/** How far a schedule's tranche fractions may miss 1.0 before it is rejected. */
+export const VESTING_FRACTION_TOLERANCE = 1e-6;
 
-/** Fraction of the grant vested in each year 1..years. */
+const CADENCE_STEP_MONTHS: Readonly<Record<VestingCadence, number>> = {
+  monthly: 1,
+  quarterly: 3,
+  semiannual: 6,
+  annual: 12,
+  custom: 0,
+};
+
+/**
+ * Reject a schedule whose tranches do not release the whole grant.
+ *
+ * Fractions that sum to 0.9 mean a tenth of the grant vests nowhere, and
+ * fractions that sum to 1.1 mean we would value units that do not exist. Both
+ * are parse failures, and both must surface as an error rather than as a
+ * confidently wrong NPV.
+ */
+export function validateVestingSchedule(v: VestingSchedule): void {
+  if (v.totalMonths <= 0) throw new RangeError("vesting: totalMonths must be positive");
+  if (v.cliffMonths < 0) throw new RangeError("vesting: cliffMonths must not be negative");
+  if (v.cliffMonths > v.totalMonths) throw new RangeError("vesting: cliff outstays the schedule");
+  if (v.tranches.length === 0) throw new RangeError("vesting: schedule has no tranches");
+
+  let total = 0;
+  for (const t of v.tranches) {
+    if (t.startMonth < 1) throw new RangeError("vesting: tranche startMonth must be at least 1");
+    if (t.endMonth < t.startMonth) throw new RangeError("vesting: tranche ends before it starts");
+    if (t.endMonth > v.totalMonths) throw new RangeError("vesting: tranche runs past totalMonths");
+    if (!Number.isFinite(t.fractionOfGrant) || t.fractionOfGrant < 0) {
+      throw new RangeError("vesting: tranche fractionOfGrant must be a non-negative number");
+    }
+    total += t.fractionOfGrant;
+  }
+  if (Math.abs(total - 1) > VESTING_FRACTION_TOLERANCE) {
+    throw new RangeError(
+      `vesting: tranche fractions sum to ${total}, not 1. The schedule does not release the whole grant.`,
+    );
+  }
+}
+
+/** The months on which a tranche actually releases units. */
+function releaseMonths(t: VestingTranche): readonly number[] {
+  const step = CADENCE_STEP_MONTHS[t.cadence];
+  // "custom" carries no cadence we can expand, so the whole tranche is treated as
+  // landing at its end month. That is the conservative reading: later, not earlier.
+  if (step === 0) return [t.endMonth];
+  const out: number[] = [];
+  for (let m = t.startMonth; m <= t.endMonth; m += step) out.push(m);
+  return out.length > 0 ? out : [t.endMonth];
+}
+
+/**
+ * Fraction of the grant released in each month, index 0 being month 1.
+ *
+ * Anything a tranche would release before the cliff is DEFERRED to the cliff
+ * month rather than dropped: a cliff delays vesting, it does not cancel it.
+ */
+export function monthlyVesting(v: VestingSchedule): Valued<readonly number[]> {
+  validateVestingSchedule(v);
+  const months = new Array<number>(v.totalMonths).fill(0);
+
+  for (const t of v.tranches) {
+    const releases = releaseMonths(t);
+    const per = t.fractionOfGrant / releases.length;
+    for (const m of releases) {
+      const index = Math.min(Math.max(m, 1), v.totalMonths) - 1;
+      months[index] = months[index]! + per;
+    }
+  }
+
+  const caveats: string[] = [];
+  if (v.cliffMonths > 0) {
+    let deferred = 0;
+    for (let i = 0; i < Math.min(v.cliffMonths - 1, months.length); i++) {
+      deferred += months[i]!;
+      months[i] = 0;
+    }
+    if (deferred > 0) {
+      const cliffIndex = Math.min(v.cliffMonths, v.totalMonths) - 1;
+      months[cliffIndex] = months[cliffIndex]! + deferred;
+      caveats.push(
+        `${(deferred * 100).toFixed(1)}% of the grant is held behind the ${v.cliffMonths}-month cliff and ` +
+          "is forfeited entirely by leaving before it.",
+      );
+    }
+  }
+  if (v.tranches.some((t) => t.cadence === "custom" && t.endMonth !== t.startMonth)) {
+    caveats.push(
+      "One or more tranches have a custom cadence that could not be expanded, so they are treated as vesting " +
+        "in full at their end month. Confirm the real cadence against the grant agreement.",
+    );
+  }
+
+  return valued(months, vestingAssumptions(v), caveats);
+}
+
+function vestingAssumptions(v: VestingSchedule): Assumption[] {
+  return [
+    { key: "total_months", value: String(v.totalMonths), why: "Length of the vesting schedule as written." },
+    { key: "cliff_months", value: String(v.cliffMonths), why: "Nothing vests before the cliff; leaving earlier forfeits everything held behind it." },
+    { key: "tranches", value: String(v.tranches.length), why: "Explicit tranches, each expanded by its own cadence." },
+    ...v.tranches.map((t, i) => ({
+      key: `tranche_${i + 1}`,
+      value: `${(t.fractionOfGrant * 100).toFixed(1)}% across months ${t.startMonth}-${t.endMonth} (${t.cadence})`,
+      why: "Stated so the curve can be checked against the grant agreement.",
+    })),
+  ];
+}
+
+/** Fraction of the grant vesting in each year 1..years. */
 export function vestingByYear(vesting: VestingSchedule, years: number): Valued<readonly number[]> {
   if (years <= 0) throw new RangeError("vestingByYear(): years must be positive");
-  const assumptions: Assumption[] = [
-    { key: "total_months", value: String(vesting.totalMonths), why: "Length of the vesting schedule as written." },
-    { key: "cliff_months", value: String(vesting.cliffMonths), why: "Nothing vests before the cliff; leaving earlier forfeits everything." },
-    { key: "backloaded", value: String(vesting.backloaded), why: "A backloaded schedule pushes value past the point most people leave." },
-  ];
-  const caveats: string[] = [];
-
-  if (vesting.backloaded && vesting.totalMonths === 48) {
-    caveats.push("Backloaded 5/15/40/40: 80% of this grant is behind year three.");
-    return valued(
-      Array.from({ length: years }, (_, i) => BACKLOADED_4Y[i] ?? 0),
-      assumptions,
-      caveats,
-    );
-  }
-  if (vesting.backloaded) {
-    caveats.push(
-      "Backloading was flagged but the schedule is not a standard four-year grant, so an even monthly accrual " +
-        "is used. The real curve is later than this, not earlier.",
-    );
-  }
-
-  // Monthly linear accrual, with everything before the cliff landing in the
-  // month the cliff is reached rather than being lost.
-  const perMonth = 1 / vesting.totalMonths;
+  const monthly = monthlyVesting(vesting);
   const out: number[] = [];
   for (let y = 1; y <= years; y++) {
     let acc = 0;
-    for (let m = (y - 1) * 12 + 1; m <= y * 12; m++) {
-      if (m > vesting.totalMonths) break;
-      if (m < vesting.cliffMonths) continue;
-      if (m === vesting.cliffMonths) acc += perMonth * vesting.cliffMonths;
-      else acc += perMonth;
+    for (let m = (y - 1) * 12 + 1; m <= y * 12 && m <= vesting.totalMonths; m++) {
+      acc += monthly.value[m - 1]!;
     }
     out.push(acc);
   }
-  return valued(out, assumptions, caveats);
+
+  const caveats = [...monthly.caveats];
+  // A schedule is backloaded when the last year carries materially more than an
+  // even share. That is a real economic term, not a formatting detail: it moves
+  // value past the point at which most people leave.
+  const evenShare = 1 / Math.max(1, Math.min(years, Math.ceil(vesting.totalMonths / 12)));
+  const finalYear = out[out.length - 1] ?? 0;
+  if (finalYear > evenShare * 1.5) {
+    caveats.push(
+      `Backloaded: ${(finalYear * 100).toFixed(0)}% of this grant vests in year ${out.length} alone, against ` +
+        `${(evenShare * 100).toFixed(0)}% under an even schedule.`,
+    );
+  }
+
+  return valued(out, monthly.assumptions, caveats);
 }
 
 export function vestedFractionAt(vesting: VestingSchedule, monthsElapsed: number): Valued<number> {
-  const assumptions: Assumption[] = [
+  const monthly = monthlyVesting(vesting);
+  const assumptions = [
+    ...monthly.assumptions,
     { key: "months_elapsed", value: String(monthsElapsed), why: "Tenure at the point being valued." },
-    { key: "cliff_months", value: String(vesting.cliffMonths), why: "Before the cliff the vested fraction is exactly zero." },
   ];
   if (monthsElapsed < vesting.cliffMonths) {
-    return valued(0, assumptions, ["Nothing has vested. Leaving now forfeits the entire grant."]);
+    return valued(0, assumptions, [
+      "Nothing has vested. Leaving now forfeits everything held behind the cliff.",
+      ...monthly.caveats,
+    ]);
   }
-  const months = Math.min(monthsElapsed, vesting.totalMonths);
-  if (vesting.backloaded && vesting.totalMonths === 48) {
-    let acc = 0;
-    for (let y = 0; y < 4; y++) {
-      const yearEnd = (y + 1) * 12;
-      if (months >= yearEnd) acc += BACKLOADED_4Y[y];
-      else if (months > y * 12) acc += (BACKLOADED_4Y[y] * (months - y * 12)) / 12;
-    }
-    return valued(acc, assumptions, ["Backloaded 5/15/40/40 schedule."]);
-  }
-  return valued(months / vesting.totalMonths, assumptions);
+  const upTo = Math.min(Math.floor(monthsElapsed), vesting.totalMonths);
+  let acc = 0;
+  for (let i = 0; i < upTo; i++) acc += monthly.value[i]!;
+  return valued(acc, assumptions, monthly.caveats);
 }
 
 export interface AccelerationRisk {
@@ -439,6 +531,14 @@ export function equityNpvFromTerms(
   }
   if (!terms.vesting) {
     return { state: "equity_value_unknown", reason: "The grant has no stated vesting schedule." };
+  }
+  try {
+    validateVestingSchedule(terms.vesting);
+  } catch (e) {
+    return {
+      state: "equity_value_unknown",
+      reason: `The vesting schedule does not describe the whole grant: ${(e as Error).message}`,
+    };
   }
 
   let basis: Money | null = opts.fourOhNineAPerShare ?? null;

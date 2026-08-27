@@ -35,8 +35,10 @@ export function buildAskLadder(args: {
   askOneTime: Money;
   askUnits: number;
   minimumBinds: boolean;
+  unpricedComponentKinds?: readonly string[];
 }): readonly AskLadderItem[] {
   const { offer, prefs, allocation, askRecurring, askOneTime, askUnits, minimumBinds } = args;
+  const unpriced = args.unpricedComponentKinds ?? [];
   const items: AskLadderItem[] = [];
 
   if (allocation.deltaA.micros > 0n) {
@@ -69,6 +71,19 @@ export function buildAskLadder(args: {
       detail:
         `Ask for ${askUnits.toLocaleString("en-US")} units in total ` +
         `(${allocation.deltaCUnits.toLocaleString("en-US")} more), priced off the labelled NPV conversion.`,
+    });
+  }
+
+  if (unpriced.length > 0) {
+    items.push({
+      tier: "must_have",
+      axis: unpriced.includes("target_bonus") || unpriced.includes("fixed_recurring_cash")
+        ? "A_recurring_cash"
+        : "B_one_time_cash",
+      label: "Unpriced components",
+      detail:
+        `Ask for the stated value of: ${unpriced.join(", ")}. These are named in the offer without a number, ` +
+        "so every total here treats them as zero, which they are not known to be.",
     });
   }
 
