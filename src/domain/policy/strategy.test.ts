@@ -532,3 +532,199 @@ describe("axis routing", () => {
     expect(c.absoluteAsk.micros).toBeGreaterThan(money(5_000 * 12).micros);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regressions from the adversarial review. Each one is a concrete repro of an
+// output the engine used to produce that it could not defend.
+// ---------------------------------------------------------------------------
+
+describe("REGRESSION 1: a minimum is handled independently of a target", () => {
+  // Offer $100k recurring, NO target, minimum $110k, supported recurring ceiling
+  // $120k, no upside request, stretch NOT authorized. The evidence plainly
+  // supports a $110k-$120k counter, so telling this user to walk is indefensible.
+  const offer = normalized({
+    baseSalary: money(100_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(100_000),
+  });
+  const p = prefs({ targetRecurring: null, minimumRecurring: money(110_000) });
+  const ev = evidence({ baseSalary: interval(100_000, 110_000, 120_000) });
+  const d = decideStrategy(inputs({ offer, prefs: p, evidence: ev }));
+
+  it("counters at the minimum instead of walking away from a winnable offer", () => {
+    expect(d.verdict).toBe("counter_hard");
+    expect(d.verdictRule.id).toBe("R-03");
+    expect(d.openingAnchorRecurring.micros).toBe(money(110_000).micros);
+    expect(d.componentRequests.find((r) => r.unit === "recurring_cash")!.absoluteAsk.micros).toBe(
+      money(110_000).micros,
+    );
+  });
+
+  it("treats a floor at or below the ceiling as evidence-supported, not a stretch", () => {
+    expect(d.stretchAnchor).toBe(false);
+    expect(d.constraintsApplied).toContain(CONSTRAINT.MINIMUM_FLOOR_SUPPORTED);
+    expect(d.calculationIds).toContain(CALC.MINIMUM_FLOOR);
+    expect(d.failures).not.toContain("no_evidence_supported_counter_reaches_minimum");
+  });
+
+  it("does not relabel the same $110k ask as a stretch when stretch is authorized", () => {
+    const withStretch = decideStrategy(
+      inputs({ offer, prefs: prefs({ ...p, authorizeStretch: true }), evidence: ev }),
+    );
+    expect(withStretch.openingAnchorRecurring.micros).toBe(money(110_000).micros);
+    expect(withStretch.stretchAnchor).toBe(false);
+    expect(withStretch.constraintsApplied).not.toContain(CONSTRAINT.MINIMUM_RAISED_ASK);
+  });
+
+  it("seeds the SAME floor on the one-time axis from a one-time minimum alone", () => {
+    // Supported one-time headroom used to be reachable only when a recurring
+    // residual happened to spill into axis B.
+    const offerB = normalized({ oneTimeCash: money(100_000) });
+    const d2 = decideStrategy(
+      inputs({
+        offer: offerB,
+        prefs: prefs({ targetRecurring: null, minimumOneTime: money(110_000) }),
+        evidence: evidence({ oneTimeCash: interval(100_000, 110_000, 120_000) }),
+      }),
+    );
+    expect(d2.verdict).toBe("counter_hard");
+    expect(d2.componentRequests.find((r) => r.unit === "one_time_cash")!.absoluteAsk.micros).toBe(
+      money(110_000).micros,
+    );
+    expect(d2.stretchAnchor).toBe(false);
+    expect(d2.constraintsApplied).toContain(CONSTRAINT.ONE_TIME_MINIMUM_FLOOR_SUPPORTED);
+    expect(d2.constraintsApplied).not.toContain(CONSTRAINT.ONE_TIME_MINIMUM_UNREACHED);
+  });
+});
+
+describe("REGRESSION 2: evidence support is certified PER AXIS", () => {
+  // Offer $100k, target $120k, balanced, NO recurring evidence. The allocation
+  // invents a $140k recurring ask from target/lambda. One-time evidence with zero
+  // headroom used to flip a global `hasAnyEvidence` flag and certify it.
+  const offer = normalized({
+    baseSalary: money(100_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(100_000),
+  });
+  const p = prefs({ targetRecurring: money(120_000), minimumRecurring: money(115_000) });
+
+  const withUselessOneTimeEvidence = decideStrategy(
+    inputs({
+      offer,
+      prefs: p,
+      evidence: evidence({ baseSalary: null, oneTimeCash: interval(0, 0, 0) }),
+    }),
+  );
+  const withNoEvidenceAtAll = decideStrategy(
+    inputs({ offer, prefs: p, evidence: evidence({ baseSalary: null }) }),
+  );
+
+  it("does not let one-time evidence certify an unbounded recurring ask", () => {
+    expect(withUselessOneTimeEvidence.openingAnchorRecurring.micros).toBe(money(140_000).micros);
+    expect(withUselessOneTimeEvidence.constraintsApplied).toContain(CONSTRAINT.RECURRING_CEILING_ABSENT);
+    expect(withUselessOneTimeEvidence.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(withUselessOneTimeEvidence.constraintsApplied).toContain(CONSTRAINT.MINIMUM_UNREACHABLE);
+  });
+
+  it("reaches the same finding with or without the irrelevant one-time interval", () => {
+    expect(withNoEvidenceAtAll.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(withUselessOneTimeEvidence.failures).toEqual(withNoEvidenceAtAll.failures);
+  });
+
+  it("still certifies the minimum when the RECURRING axis itself is supported", () => {
+    const supported = decideStrategy(
+      inputs({ offer, prefs: p, evidence: evidence({ baseSalary: interval(110_000, 115_000, 120_000) }) }),
+    );
+    expect(supported.failures).not.toContain("no_evidence_supported_counter_reaches_minimum");
+  });
+});
+
+describe("REGRESSION 3: an unbounded ask gets an honest verdict rule", () => {
+  // Same repro as regression 2, without a minimum. R-04 claims market evidence
+  // supports asking for more; here the ask is target/lambda and nothing bounds it.
+  const offer = normalized({
+    baseSalary: money(100_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(100_000),
+  });
+  const p = prefs({ targetRecurring: money(120_000) });
+
+  it("names R-09 rather than claiming comparables back the ask", () => {
+    const d = decideStrategy(inputs({ offer, prefs: p, evidence: evidence({ baseSalary: null }) }));
+    expect(d.verdict).toBe("counter");
+    expect(d.verdictRule.id).toBe("R-09");
+    expect(d.verdictRule).toEqual(VERDICT_RULES.PREFERENCE_DERIVED_COUNTER);
+    expect(d.verdictRule.name).toBe("preference_derived_counter_no_market_evidence");
+    expect(d.verdictRule.explanation).toContain("No market evidence");
+  });
+
+  it("keeps R-04 when the binding axis really is bounded by evidence", () => {
+    const d = decideStrategy(
+      inputs({ offer, prefs: p, evidence: evidence({ baseSalary: interval(110_000, 115_000, 120_000) }) }),
+    );
+    expect(d.verdictRule.id).toBe("R-04");
+  });
+});
+
+describe("REGRESSION 4: an NPV per unit is a conversion rate, not employer headroom", () => {
+  const offer = normalized({
+    baseSalary: money(250_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(250_000),
+    equityUnits: 5_000,
+  });
+  const p = prefs({
+    targetRecurring: money(400_000),
+    minimumRecurring: money(300_000),
+    allowSubstitution: true,
+  });
+  const ev = evidence({ baseSalary: interval(240_000, 250_000, 260_000), equityNpvPerUnit: money(12) });
+
+  it("refuses to certify a minimum on units no ceiling bounds", () => {
+    const d = decideStrategy(inputs({ offer, prefs: p, evidence: ev }));
+    // 48,333 units of pure residual were converted at $12 and used to clear the floor.
+    expect(d.componentRequests.find((r) => r.unit === "equity_units")!.label).toContain("53,333");
+    expect(d.constraintsApplied).toContain(CONSTRAINT.EQUITY_CEILING_ABSENT);
+    expect(d.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(d.constraintsApplied).toContain(CONSTRAINT.MINIMUM_UNREACHABLE);
+    expect(d.uncertainties.join(" ")).toContain("not evidence that more units are available");
+  });
+
+  it("certifies the same package once a unit ceiling actually bounds the ask", () => {
+    const d = decideStrategy(
+      inputs({ offer, prefs: p, evidence: { ...ev, equityUnitsCeiling: 60_000 } }),
+    );
+    expect(d.constraintsApplied).not.toContain(CONSTRAINT.EQUITY_CEILING_ABSENT);
+    expect(d.failures).not.toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(d.constraintsApplied).not.toContain(CONSTRAINT.MINIMUM_UNREACHABLE);
+  });
+});
+
+describe("REGRESSION 5: the equity uplift never contradicts the verdict", () => {
+  // No cash gap and no labelled NPV. The uplift used to raise askUnits — putting
+  // an equity increase in the ladder — while emitting no request, so the verdict
+  // was `accept` next to a ladder that told the user to ask for more units.
+  const offer = normalized({
+    baseSalary: money(300_000),
+    recurringCash: money(354_000),
+    equityUnits: 5_000,
+  });
+
+  it("says accept with nothing in the ladder to ask for", () => {
+    const d = decideStrategy(inputs({ offer }));
+    expect(d.verdict).toBe("accept");
+    expect(d.componentRequests.some((r) => r.axis === "C_equity")).toBe(false);
+    expect(d.askLadder.some((x) => x.label === "Equity units")).toBe(false);
+  });
+
+  it("emits both the request and the ladder line once a conversion exists", () => {
+    const d = decideStrategy(inputs({ offer, evidence: evidence({ equityNpvPerUnit: money(12) }) }));
+    expect(d.componentRequests.some((r) => r.axis === "C_equity")).toBe(true);
+    expect(d.askLadder.some((x) => x.label === "Equity units")).toBe(true);
+    expect(d.verdict).not.toBe("accept");
+  });
+});

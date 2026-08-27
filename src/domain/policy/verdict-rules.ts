@@ -65,6 +65,13 @@ export const VERDICT_RULES = {
       "The grant has no defensible valuation basis, so the counter asks for the 409A and the " +
       "fully diluted share count before anything else.",
   },
+  PREFERENCE_DERIVED_COUNTER: {
+    id: "R-09",
+    name: "preference_derived_counter_no_market_evidence",
+    explanation:
+      "The ask is derived from the user's stated target and the chosen policy. No market evidence bounds " +
+      "the axis it lands on, so nothing here says comparables support it; it must be argued on its own terms.",
+  },
 } as const satisfies Record<string, VerdictRule>;
 
 export type VerdictRuleKey = keyof typeof VERDICT_RULES;

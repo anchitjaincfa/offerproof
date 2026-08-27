@@ -137,6 +137,21 @@ describe(`metamorphic invariants over ${GRID.length} deterministic scenarios`, (
     expect(sawCappedWithHeadroom).toBeGreaterThan(0);
   });
 
+  it("puts an equity line in the ladder if and only if it emits an equity request", () => {
+    // A brief that says "accept" while listing something to ask for is incoherent.
+    // The ladder line and the ComponentRequest stand or fall together.
+    let sawBoth = 0;
+    for (const s of GRID) {
+      const d = decideStrategy(s);
+      const hasRequest = d.componentRequests.some((r) => r.axis === "C_equity");
+      const hasLadderLine = d.askLadder.some((x) => x.label === "Equity units");
+      expect(hasLadderLine).toBe(hasRequest);
+      if (hasRequest) sawBoth++;
+      if (d.verdict === "accept") expect(hasLadderLine).toBe(false);
+    }
+    expect(sawBoth).toBeGreaterThan(0);
+  });
+
   it("raising the target never lowers any ask", () => {
     for (const riskPosture of POSTURES)
       for (const bridgeYears of BRIDGE_YEARS)

@@ -8,7 +8,7 @@ import type {
   VerdictRule,
 } from "@/contracts/policy";
 import { POLICY_VERSION } from "@/contracts/version";
-import { add, cmp, divideBy, formatUSD, sub } from "@/domain/money/money";
+import { add, cmp, divideBy, formatUSD, max, min, sub } from "@/domain/money/money";
 import { timesCount } from "@/domain/quantity/count";
 import { type Allocation, allocate } from "./allocation";
 import { CALC, CONSTRAINT } from "./constraints";
@@ -71,6 +71,8 @@ function pickVerdict(args: {
   offerBelowMinimum: boolean;
   counterReachesMinimum: boolean;
   hasAsk: boolean;
+  /** True when the axis that actually carries the ask has no evidence bounding it. */
+  askUnboundedByEvidence: boolean;
   stretchAnchor: boolean;
   fullyPriced: boolean;
   constraints: string[];
@@ -95,7 +97,14 @@ function pickVerdict(args: {
   }
   if (offerBelowMinimum) return { verdict: "counter_hard", rule: VERDICT_RULES.BELOW_MINIMUM_FEASIBLE };
   if (stretchAnchor) return { verdict: "counter_hard", rule: VERDICT_RULES.STRETCH_BEYOND_EVIDENCE };
-  if (hasAsk) return { verdict: "counter", rule: VERDICT_RULES.WITHIN_BAND_COUNTER };
+  if (hasAsk) {
+    // An ask that no comparable bounds is not a "within band" ask, and the rule
+    // that names it must not claim market evidence supports it. R-04 says exactly
+    // that, so a preference-derived ask gets its own honest rule instead.
+    return args.askUnboundedByEvidence
+      ? { verdict: "counter", rule: VERDICT_RULES.PREFERENCE_DERIVED_COUNTER }
+      : { verdict: "counter", rule: VERDICT_RULES.WITHIN_BAND_COUNTER };
+  }
   if (inputs.offer.equityValueState === "equity_value_unknown") {
     return { verdict: "counter", rule: VERDICT_RULES.EQUITY_BASIS_MISSING };
   }
@@ -176,15 +185,27 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   let askOneTime = add(offer.oneTimeCash, allocation.deltaB);
   const offeredUnits = offer.equityUnits ?? 0;
   let stretchAnchor = allocation.stretchApplied.micros > 0n;
+  let minimumFloorApplied = false;
+
+  // The labelled units-to-dollars conversion, or nothing. A zero rate is not a
+  // conversion, so it is normalized away here rather than at each use site.
+  const rawNpv = evidence.equityNpvPerUnit;
+  const npv: Money | null = rawNpv && rawNpv.micros > 0n ? rawNpv : null;
 
   // --- C axis: gap-driven units, floored by the published policy uplift --------
   // The uplift is NOT part of the gap allocation and deliberately sits outside the
   // sum invariant: it answers "what does this policy ask for on equity", not
   // "how is the recurring gap closed".
+  //
+  // It is computed ONLY when a labelled NPV exists, because a ComponentRequest is
+  // emitted only then. An uplift that raised `askUnits` without emitting a request
+  // put an equity increase in the ask ladder while the verdict said "accept" —
+  // a brief that says accept while listing something to ask for is incoherent.
+  // The ladder item and the request now stand or fall together.
   const upliftTable = prefs.equityUpliftByPolicy ?? DEFAULT_EQUITY_UPLIFT;
   const upliftRate = upliftTable[prefs.riskPosture];
   let upliftUnits = 0;
-  if (offeredUnits > 0 && upliftRate > 0) {
+  if (npv !== null && offeredUnits > 0 && upliftRate > 0) {
     const target = Math.round(offeredUnits * upliftRate);
     upliftUnits = Math.max(0, target - allocation.deltaCUnits);
     if (upliftUnits > 0) {
@@ -204,17 +225,38 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
 
   // Equity is valued for the minimum test ONLY through a labelled conversion, or a
   // basis the normalizer already accepted. Never through an employer headline.
-  const npv = evidence.equityNpvPerUnit;
-  const counterEquityValue: Money | null = npv
-    ? timesCount(npv, askUnits)
-    : offer.equityValueState === "computed"
-      ? offer.equityValue
-      : null;
-  const offerEquityValue: Money | null = npv
-    ? timesCount(npv, offeredUnits)
-    : offer.equityValueState === "computed"
-      ? offer.equityValue
-      : null;
+  const counterEquityValue: Money | null =
+    npv !== null
+      ? timesCount(npv, askUnits)
+      : offer.equityValueState === "computed"
+        ? offer.equityValue
+        : null;
+  const offerEquityValue: Money | null =
+    npv !== null
+      ? timesCount(npv, offeredUnits)
+      : offer.equityValueState === "computed"
+        ? offer.equityValue
+        : null;
+
+  // An NPV per unit establishes a CONVERSION RATE. It is not evidence that the
+  // employer will grant more units, and treating it as such lets arbitrary
+  // residual become units and then certify a minimum as evidence-supported. Only
+  // a stated unit ceiling bounds the C axis; without one the equity ask is
+  // preference-derived and certifies nothing.
+  const equityUnitsCeiling = evidence.equityUnitsCeiling;
+  const equityAskIsEvidenceBounded = npv !== null && equityUnitsCeiling !== null;
+  const supportedEquityValue: Money | null =
+    npv !== null && equityUnitsCeiling !== null
+      ? timesCount(npv, Math.max(offeredUnits, Math.min(askUnits, equityUnitsCeiling)))
+      : offerEquityValue;
+  if (askUnits > offeredUnits && !equityAskIsEvidenceBounded) {
+    constraints.push(CONSTRAINT.EQUITY_CEILING_ABSENT);
+    uncertainties.push(
+      "No employer equity-unit ceiling was supplied. The NPV per unit converts units into dollars; it is not " +
+        "evidence that more units are available, so the equity ask is derived from policy rather than from " +
+        "market data and does not count toward any minimum.",
+    );
+  }
 
   // --- Minimum feasibility -----------------------------------------------------
   //
@@ -228,6 +270,27 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   const minimumOneTime = prefs.minimumOneTime;
   if (minimumOneTime) {
     if (cmp(offer.oneTimeCash, minimumOneTime) < 0) offerBelowMinimum = true;
+
+    // A one-time minimum seeds its own floor on the B axis, bounded by the B-axis
+    // evidence ceiling. It does NOT wait for a recurring residual to happen to
+    // spill into one-time cash: supported one-time headroom the user has stated a
+    // floor against is askable on its own.
+    const ceilingB = allocation.supportedOneTime;
+    if (ceilingB !== null && cmp(askOneTime, minimumOneTime) < 0) {
+      const floorB = min(minimumOneTime, ceilingB);
+      if (cmp(floorB, askOneTime) > 0) {
+        askOneTime = floorB;
+        calculationIds.push(CALC.MINIMUM_FLOOR);
+      }
+      // At or below the ceiling the floor is EVIDENCE-SUPPORTED, so it is not a
+      // stretch and `stretchAnchor` stays where it is.
+      constraints.push(
+        cmp(minimumOneTime, ceilingB) <= 0
+          ? CONSTRAINT.ONE_TIME_MINIMUM_FLOOR_SUPPORTED
+          : CONSTRAINT.ONE_TIME_MINIMUM_FLOOR_CEILING_BOUND,
+      );
+    }
+
     if (cmp(askOneTime, minimumOneTime) < 0) {
       failures.push("no_evidence_supported_counter_reaches_minimum");
       constraints.push(CONSTRAINT.ONE_TIME_MINIMUM_UNREACHED);
@@ -255,19 +318,63 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     });
     if (cmp(offerQualifying, M) < 0) offerBelowMinimum = true;
 
-    // A counter is only EVIDENCE-SUPPORTED up to the evidence ceiling. Stretch is by
-    // definition beyond it, so it is stripped before certifying the minimum.
-    const hasAnyEvidence =
-      allocation.supportedRecurring !== null || allocation.supportedOneTime !== null || npv !== null;
-    const evidenceSupportedRecurring = sub(askRecurring, allocation.stretchApplied);
-    const evidenceSupportedQualifying = recurringEquivalent({
-      recurring: evidenceSupportedRecurring,
-      oneTime: add(offer.oneTimeCash, allocation.deltaB),
+    // --- The minimum seeds its own floor, independently of any target ---------
+    //
+    // A minimum is a floor on the A axis in its own right. Deriving the ask ONLY
+    // from `max(T - offer, 0)` means a user who states a minimum and no target
+    // gets no ask at all — and is then told to WALK from an offer the evidence
+    // says they can counter. That is the worst output this product can produce.
+    //
+    // The floor is bounded by the A-axis evidence ceiling. At or below that
+    // ceiling it is EVIDENCE-SUPPORTED, so it must not set `stretchAnchor`; only
+    // the part above the ceiling is a stretch, and that is handled below.
+    const ceilingA = allocation.supportedRecurring;
+    const qualifyingBeforeFloor = recurringEquivalent({
+      recurring: askRecurring,
+      oneTime: askOneTime,
       equityValue: counterEquityValue,
       allowSubstitution: prefs.allowSubstitution,
       bridgeYears,
     });
-    const recurringMinimumReached = hasAnyEvidence && cmp(evidenceSupportedQualifying, M) >= 0;
+    if (ceilingA !== null && cmp(qualifyingBeforeFloor, M) < 0) {
+      // Only the RECURRING shortfall is sought here; whatever substitution already
+      // contributes is not asked for twice.
+      const wanted = add(askRecurring, sub(M, qualifyingBeforeFloor));
+      const floor = min(wanted, ceilingA);
+      if (cmp(floor, askRecurring) > 0) {
+        askRecurring = floor;
+        minimumFloorApplied = true;
+        calculationIds.push(CALC.MINIMUM_FLOOR);
+      }
+      constraints.push(
+        cmp(wanted, ceilingA) <= 0
+          ? CONSTRAINT.MINIMUM_FLOOR_SUPPORTED
+          : CONSTRAINT.MINIMUM_FLOOR_CEILING_BOUND,
+      );
+    }
+
+    // --- Is there an EVIDENCE-SUPPORTED counter that reaches the minimum? -----
+    //
+    // Certified PER AXIS, never by a global "some evidence exists" flag. A
+    // one-time interval says nothing about recurring headroom, and an NPV per
+    // unit is a conversion rate rather than employer headroom. Each leg counts
+    // only up to what its OWN evidence bounds; a leg with no evidence of its own
+    // contributes just what the offer already puts on the table, which is money
+    // in hand rather than a claim about the market.
+    const supportedRecurringAsk =
+      ceilingA === null ? offer.recurringCash : max(offer.recurringCash, min(askRecurring, ceilingA));
+    const supportedOneTimeAsk =
+      allocation.supportedOneTime === null
+        ? offer.oneTimeCash
+        : max(offer.oneTimeCash, min(askOneTime, allocation.supportedOneTime));
+    const evidenceSupportedQualifying = recurringEquivalent({
+      recurring: supportedRecurringAsk,
+      oneTime: supportedOneTimeAsk,
+      equityValue: supportedEquityValue,
+      allowSubstitution: prefs.allowSubstitution,
+      bridgeYears,
+    });
+    const recurringMinimumReached = cmp(evidenceSupportedQualifying, M) >= 0;
     if (!recurringMinimumReached) {
       failures.push("no_evidence_supported_counter_reaches_minimum");
       constraints.push(CONSTRAINT.MINIMUM_UNREACHABLE);
@@ -328,18 +435,24 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   const deltaRecurring = sub(askRecurring, offer.recurringCash);
 
   if (deltaRecurring.micros > 0n) {
+    const gapRationale =
+      allocation.mode === "upside"
+        ? "Upside request anchored on a stated target or market evidence. The offer already meets the target, " +
+          "so no gap-recovery formula was applied."
+        : allocation.targetGap.micros > 0n
+          ? `Opening improvement of ${formatUSD(allocation.openingImprovement)} = gap of ${formatUSD(allocation.targetGap)} ` +
+            `divided by lambda ${allocation.lambda}; ${formatUSD(allocation.deltaA)} of it is carried on recurring cash.`
+          : "The offer meets or beats the stated target, so no gap-recovery formula was applied.";
     componentRequests.push({
       axis: "A_recurring_cash",
       unit: "recurring_cash",
       label: "Total expected recurring cash",
       delta: deltaRecurring,
       absoluteAsk: askRecurring,
-      rationale:
-        allocation.mode === "upside"
-          ? "Upside request anchored on a stated target or market evidence. The offer already meets the target, " +
-            "so no gap-recovery formula was applied."
-          : `Opening improvement of ${formatUSD(allocation.openingImprovement)} = gap of ${formatUSD(allocation.targetGap)} ` +
-            `divided by lambda ${allocation.lambda}; ${formatUSD(allocation.deltaA)} of it is carried on recurring cash.`,
+      rationale: minimumFloorApplied
+        ? `${gapRationale} Raised to ${formatUSD(askRecurring)} by the stated recurring minimum, held at or below ` +
+          "the recurring evidence ceiling, so this floor is what the comparables support."
+        : gapRationale,
       calculationId: CALC.DELTA_A,
     });
     // The SAME movement expressed as base salary — a different number, and the one
@@ -359,6 +472,9 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   }
 
   if (deltaOneTime.micros > 0n) {
+    const tail =
+      `The ask is the full ${formatUSD(askOneTime)}, which includes the ` +
+      `${formatUSD(offer.oneTimeCash)} already offered.`;
     componentRequests.push({
       axis: "B_one_time_cash",
       unit: "one_time_cash",
@@ -366,14 +482,15 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
       delta: deltaOneTime,
       absoluteAsk: askOneTime,
       rationale:
-        `Bridges ${formatUSD(allocation.deltaBRecurringEquivalent)} per year of recurring shortfall over ` +
-        `${bridgeYears} year(s). The ask is the full ${formatUSD(askOneTime)}, which includes the ` +
-        `${formatUSD(offer.oneTimeCash)} already offered.`,
+        allocation.deltaBRecurringEquivalent.micros > 0n
+          ? `Bridges ${formatUSD(allocation.deltaBRecurringEquivalent)} per year of recurring shortfall over ` +
+            `${bridgeYears} year(s). ${tail}`
+          : `Driven by the stated one-time minimum rather than by a recurring shortfall. ${tail}`,
       calculationId: CALC.DELTA_B,
     });
   }
 
-  if (askUnits > offeredUnits && npv) {
+  if (askUnits > offeredUnits && npv !== null) {
     // Denominated in UNITS — the count is in the label, because units are what a
     // grant letter contains. The Money fields carry the labelled NPV conversion.
     componentRequests.push({
@@ -386,17 +503,35 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
         `${(askUnits - offeredUnits).toLocaleString("en-US")} additional units ` +
         `(${allocation.deltaCUnits.toLocaleString("en-US")} to close the cash gap, ` +
         `${upliftUnits.toLocaleString("en-US")} from the ${prefs.riskPosture} equity uplift), ` +
-        `converted at the labelled risk-adjusted NPV of ${formatUSD(npv)} per unit.`,
+        `converted at the labelled risk-adjusted NPV of ${formatUSD(npv)} per unit.` +
+        (equityAskIsEvidenceBounded
+          ? ""
+          : " No employer unit ceiling was supplied, so this count is policy-derived and not bounded by evidence."),
       calculationId: CALC.DELTA_C,
     });
   }
 
   const hasAsk = componentRequests.length > 0;
+
+  // The BINDING axis is the highest-priority axis that actually carries a delta,
+  // and whether the ask is bounded by evidence is a property of THAT axis. A
+  // recurring ask produced by target/lambda with no recurring comparables is
+  // bounded by nothing at all, and no rule may claim market evidence backs it.
+  const askUnboundedByEvidence =
+    deltaRecurring.micros > 0n
+      ? allocation.supportedRecurring === null
+      : deltaOneTime.micros > 0n
+        ? allocation.supportedOneTime === null
+        : askUnits > offeredUnits
+          ? !equityAskIsEvidenceBounded
+          : false;
+
   const { verdict, rule } = pickVerdict({
     inputs,
     offerBelowMinimum,
     counterReachesMinimum,
     hasAsk,
+    askUnboundedByEvidence,
     stretchAnchor,
     fullyPriced: completeness.isFullyPriced,
     constraints,
