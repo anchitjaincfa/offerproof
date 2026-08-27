@@ -3,7 +3,8 @@ import type {
   ComponentRequest,
   StrategyDecision,
   StrategyFailure,
-  Verdict,
+  Verdict,,
+  VerdictRule,
 } from "@/contracts/policy";
 import { POLICY_VERSION } from "@/contracts/version";
 import { add, cmp, divideBy, formatUSD, sub } from "@/domain/money/money";
@@ -42,6 +43,75 @@ function recurringEquivalent(args: {
 
 function uniqueSorted(xs: readonly string[]): readonly string[] {
   return [...new Set(xs)].sort();
+}
+
+
+/**
+ * The NAMED rule behind a verdict.
+ *
+ * A verdict the product cannot name is a verdict it cannot defend — and `walk`
+ * in particular is only permitted under a named rule. Carrying the rule on the
+ * decision keeps the customer brief and the operator console from disagreeing.
+ */
+function verdictRuleFor(args: {
+  verdict: Verdict;
+  offerBelowMinimum: boolean;
+  counterReachesMinimum: boolean;
+  stretchAnchor: boolean;
+  failures: readonly StrategyFailure[];
+}): VerdictRule {
+  const { verdict, offerBelowMinimum, counterReachesMinimum, stretchAnchor, failures } = args;
+
+  if (verdict === "walk") {
+    return {
+      id: "R-01",
+      name: "offer_below_stated_minimum_no_feasible_path",
+      explanation:
+        "The offer is below the minimum you stated, and no counter the evidence supports reaches it. " +
+        "The walk-away line is yours; this rule only holds you to it.",
+    };
+  }
+  if (verdict === "accept") {
+    return {
+      id: "R-05",
+      name: "offer_at_or_above_target",
+      explanation:
+        "The offer already meets or exceeds the target you set, so no gap-recovery ask applies.",
+    };
+  }
+  if (offerBelowMinimum && counterReachesMinimum) {
+    return {
+      id: "R-03",
+      name: "offer_below_stated_minimum_feasible_path",
+      explanation:
+        "The offer is below your stated minimum, but an evidence-supported counter reaches it. " +
+        "That is why this is a hard counter rather than a walk.",
+    };
+  }
+  if (stretchAnchor) {
+    return {
+      id: "R-04",
+      name: "stretch_anchor_authorised",
+      explanation:
+        "The opening ask exceeds the ceiling the evidence supports. You authorised a stretch anchor, " +
+        "so it is presented as one and labelled accordingly.",
+    };
+  }
+  if (failures.includes("unallocated_opening_gap")) {
+    return {
+      id: "R-06",
+      name: "opening_gap_not_fully_allocable",
+      explanation:
+        "Part of the opening improvement could not be placed on any axis the evidence supports, " +
+        "so the ask is smaller than the target gap implies.",
+    };
+  }
+  return {
+    id: "R-02",
+    name: "within_band_counter",
+    explanation:
+      "The offer sits inside the supported band and a counter is available without exceeding it.",
+  };
 }
 
 function pickVerdict(args: {
@@ -236,6 +306,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   if (allocation.deltaA.micros > 0n) {
     componentRequests.push({
       axis: "A_recurring_cash",
+      unit: "recurring_cash",
       label: "Total expected recurring cash",
       delta: allocation.deltaA,
       absoluteAsk: askRecurring,
@@ -252,6 +323,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   if (allocation.deltaB.micros > 0n) {
     componentRequests.push({
       axis: "B_one_time_cash",
+      unit: "one_time_cash",
       label: "One-time cash",
       delta: allocation.deltaB,
       absoluteAsk: askOneTime,
@@ -265,6 +337,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   if (allocation.deltaCUnits > 0 && npv) {
     componentRequests.push({
       axis: "C_equity",
+      unit: "equity_units",
       label: `Equity units (${askUnits.toLocaleString("en-US")} total)`,
       delta: allocation.deltaCPool,
       absoluteAsk: timesCount(npv, askUnits),
@@ -303,9 +376,18 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     ...(evidence.oneTimeCash?.sourceKeys ?? []),
   ]);
 
+  const resolvedFailures = uniqueSorted(failures) as readonly StrategyFailure[];
+
   return {
     policyVersion: POLICY_VERSION,
     verdict,
+    verdictRule: verdictRuleFor({
+      verdict,
+      offerBelowMinimum,
+      counterReachesMinimum,
+      stretchAnchor,
+      failures: resolvedFailures,
+    }),
     selectedPolicy: prefs.riskPosture,
     lambda: allocation.lambda,
     openingAnchorRecurring: askRecurring,
@@ -323,12 +405,14 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     }),
     constraintsApplied: uniqueSorted(constraints),
     stretchAnchor,
-    failures: uniqueSorted(failures) as readonly StrategyFailure[],
+    failures: resolvedFailures,
     // Two scores, deliberately never merged: one describes the DATA, one describes the CHOICE.
     evidenceConfidence: evidenceConfidenceOf(evidence),
     policyAggressiveness: policyAggressivenessOf(prefs, stretchAnchor),
     uncertainties,
     calculationIds: uniqueSorted(calculationIds),
     evidenceIds,
+    // The band the ask was reasoned against, carried so the brief can show its work.
+    evidenceInterval: evidence.baseSalary ?? null,
   };
 }

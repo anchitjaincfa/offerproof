@@ -15,7 +15,11 @@ const AXIS_FALLBACK_RANK: Readonly<Record<Axis, number>> = {
   C_equity: 2,
 };
 
-function priorityRank(axis: Axis, priority: readonly Axis[]): number {
+function priorityRank(axis: Axis | null, priority: readonly Axis[]): number {
+  // A null axis is a genuinely non-monetary ask ("get the bonus terms in
+  // writing"). It sorts after every monetary axis rather than being forced
+  // onto one it doesn't belong to.
+  if (axis === null) return priority.length + 100;
   const i = priority.indexOf(axis);
   return i === -1 ? AXIS_FALLBACK_RANK[axis] + priority.length : i;
 }
