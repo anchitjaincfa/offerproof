@@ -3,7 +3,7 @@ import type {
   ComponentRequest,
   StrategyDecision,
   StrategyFailure,
-  Verdict,,
+  Verdict,
   VerdictRule,
 } from "@/contracts/policy";
 import { POLICY_VERSION } from "@/contracts/version";
