@@ -19,7 +19,7 @@ jobs:
           rm src/__probe.ts; echo "probe 1 OK"
       - name: Probe 2 — a missing runtime env var MUST fail config validation
         run: |
-          if node -e "process.env.SESSION_PEPPER='';require('./scripts/validate-env.cjs')" 2>/dev/null; then
+          if node -e "process.env.SESSION_PEPPER='';require('./scripts/validate-env.cjs').validate()" 2>/dev/null; then
             echo "PROBE 2 FAILED: env validation accepted an empty pepper"; exit 1; fi
           echo "probe 2 OK"
       - name: Probe 3 — a removed smoke sentinel MUST fail the smoke assertion
