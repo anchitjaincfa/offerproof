@@ -322,7 +322,7 @@ describe("verdict rules", () => {
     expect(d.verdictRule.id).toBe("R-04");
   });
 
-  it("names R-01 when there is no path to the minimum, and R-03 when there is", () => {
+  it("names R-01 when there is no path to the minimum, and R-10 when only a stretch reaches it", () => {
     const offer = normalized({ baseSalary: money(250_000), bonusPct: 0, attainmentPrior: 0, recurringCash: money(250_000) });
     const p = prefs({ targetRecurring: money(400_000), minimumRecurring: money(350_000) });
     const ev = evidence({ baseSalary: interval(260_000, 280_000, 300_000) });
@@ -332,13 +332,31 @@ describe("verdict rules", () => {
     expect(noPath.verdictRule.id).toBe("R-01");
 
     // Authorizing a stretch creates a path. It is not an evidence-backed one, and
-    // the failure still says so — but it is not a walk.
+    // the failure still says so — but it is not a walk. R-03 asserts that market
+    // evidence reaches the floor, which here it does not, so the verdict is named
+    // by R-10 instead of borrowing R-03's language.
     const withStretch = decideStrategy(
       inputs({ offer, prefs: prefs({ ...p, authorizeStretch: true }), evidence: ev }),
     );
     expect(withStretch.verdict).toBe("counter_hard");
-    expect(withStretch.verdictRule.id).toBe("R-03");
+    expect(withStretch.verdictRule.id).toBe("R-10");
     expect(withStretch.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+  });
+
+  it("names R-03 only when the EVIDENCE-supported counter reaches the minimum", () => {
+    // Ceiling $300k, minimum $290k: the counter reaches the floor on comparables
+    // alone, which is the one case R-03's wording is true of.
+    const offer = normalized({ baseSalary: money(250_000), bonusPct: 0, attainmentPrior: 0, recurringCash: money(250_000) });
+    const d = decideStrategy(
+      inputs({
+        offer,
+        prefs: prefs({ targetRecurring: money(400_000), minimumRecurring: money(290_000) }),
+        evidence: evidence({ baseSalary: interval(260_000, 280_000, 300_000) }),
+      }),
+    );
+    expect(d.verdict).toBe("counter_hard");
+    expect(d.verdictRule.id).toBe("R-03");
+    expect(d.failures).not.toContain("no_evidence_supported_counter_reaches_minimum");
   });
 
   it("names R-00 and R-02 on the two non-numeric walks", () => {
@@ -726,5 +744,142 @@ describe("REGRESSION 5: the equity uplift never contradicts the verdict", () => 
     expect(d.componentRequests.some((r) => r.axis === "C_equity")).toBe(true);
     expect(d.askLadder.some((x) => x.label === "Equity units")).toBe(true);
     expect(d.verdict).not.toBe("accept");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Second review pass. The evidence-supported total was computed correctly but
+// only ever recorded a FAILURE — the verdict gate still keyed off the actual
+// ask, so a brief could record "no evidence-supported counter reaches your
+// minimum" and then hand the user a verdict that says one does.
+// ---------------------------------------------------------------------------
+
+describe("REGRESSION 2b: the verdict gate keys off the EVIDENCE-supported counter", () => {
+  // Offer $100k, minimum $110k, NO recurring evidence, unrelated one-time
+  // evidence, and a target that produces an unbounded $10k A increment
+  // ($6,500 gap / lambda 0.65). The actual ask lands exactly on $110k.
+  const offer = normalized({
+    baseSalary: money(100_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(100_000),
+  });
+  const d = decideStrategy(
+    inputs({
+      offer,
+      prefs: prefs({
+        riskPosture: "conservative",
+        targetRecurring: money(106_500),
+        minimumRecurring: money(110_000),
+      }),
+      evidence: evidence({ baseSalary: null, oneTimeCash: interval(10_000, 20_000, 30_000) }),
+    }),
+  );
+
+  it("reaches the minimum on the actual ask alone", () => {
+    expect(d.openingAnchorRecurring.micros).toBe(money(110_000).micros);
+    expect(d.constraintsApplied).toContain(CONSTRAINT.RECURRING_CEILING_ABSENT);
+  });
+
+  it("does not let that ask claim R-03's market support", () => {
+    expect(d.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+    // The old gate used the actual ask, so R-03 asserted an evidence-supported
+    // counter in the same decision that recorded the failure above.
+    expect(d.verdict).toBe("counter_hard");
+    expect(d.verdictRule.id).toBe("R-10");
+    expect(d.verdictRule).toEqual(VERDICT_RULES.BELOW_MINIMUM_NO_MARKET_SUPPORT);
+  });
+
+  it("still refuses to walk — a reachable floor is a path, just not a backed one", () => {
+    expect(d.verdict).not.toBe("walk");
+  });
+});
+
+describe("REGRESSION 4b: unbounded units cannot carry the verdict either", () => {
+  // Offer $100k recurring, minimum $110k with substitution allowed, A ceiling
+  // $100k (no headroom), NPV $1,000/unit with NO unit ceiling, and a target that
+  // generates ten extra units. Bridged over one year those units are worth
+  // exactly the $10k shortfall, so the ACTUAL counter lands on the floor.
+  const offer = normalized({
+    baseSalary: money(100_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(100_000),
+  });
+  const p = prefs({
+    targetRecurring: money(105_000),
+    minimumRecurring: money(110_000),
+    allowSubstitution: true,
+    bridgeYears: 1,
+  });
+  const ev = evidence({
+    baseSalary: interval(90_000, 95_000, 100_000),
+    equityNpvPerUnit: money(1_000),
+  });
+
+  it("names R-10, not R-03, when only unbounded units reach the floor", () => {
+    const d = decideStrategy(inputs({ offer, prefs: p, evidence: ev }));
+    expect(d.componentRequests.find((r) => r.unit === "equity_units")!.label).toContain("10 units");
+    expect(d.constraintsApplied).toContain(CONSTRAINT.EQUITY_CEILING_ABSENT);
+    expect(d.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(d.verdict).toBe("counter_hard");
+    expect(d.verdictRule.id).toBe("R-10");
+  });
+
+  it("earns R-03 back once a unit ceiling bounds those same ten units", () => {
+    const d = decideStrategy(
+      inputs({ offer, prefs: p, evidence: { ...ev, equityUnitsCeiling: 10 } }),
+    );
+    expect(d.failures).not.toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(d.verdictRule.id).toBe("R-03");
+  });
+});
+
+describe("REGRESSION 3b: unbounded status is ORed across every axis", () => {
+  // Opening improvement $20k: $10k of evidence-bounded A headroom, and the
+  // remaining $10k becomes equity through an NPV with no unit ceiling. The A leg
+  // being bounded says nothing about the C leg.
+  const offer = normalized({
+    baseSalary: money(100_000),
+    bonusPct: 0,
+    attainmentPrior: 0,
+    recurringCash: money(100_000),
+  });
+  const d = decideStrategy(
+    inputs({
+      offer,
+      prefs: prefs({ targetRecurring: money(110_000), bridgeYears: 1 }),
+      evidence: evidence({
+        baseSalary: interval(100_000, 105_000, 110_000),
+        equityNpvPerUnit: money(1_000),
+      }),
+    }),
+  );
+
+  it("splits the ask across a bounded A leg and an unbounded C leg", () => {
+    expect(d.openingAnchorRecurring.micros).toBe(money(110_000).micros);
+    expect(d.constraintsApplied).toContain(CONSTRAINT.RECURRING_CEILING);
+    expect(d.componentRequests.find((r) => r.unit === "equity_units")!.label).toContain("10 units");
+    expect(d.constraintsApplied).toContain(CONSTRAINT.EQUITY_CEILING_ABSENT);
+  });
+
+  it("refuses to let the bounded A leg vouch for the whole ask", () => {
+    expect(d.verdict).toBe("counter");
+    expect(d.verdictRule.id).toBe("R-09");
+  });
+
+  it("keeps R-04 when every axis carrying a delta really is bounded", () => {
+    const bounded = decideStrategy(
+      inputs({
+        offer,
+        prefs: prefs({ targetRecurring: money(110_000), bridgeYears: 1 }),
+        evidence: evidence({
+          baseSalary: interval(100_000, 105_000, 110_000),
+          equityNpvPerUnit: money(1_000),
+          equityUnitsCeiling: 25,
+        }),
+      }),
+    );
+    expect(bounded.verdictRule.id).toBe("R-04");
   });
 });

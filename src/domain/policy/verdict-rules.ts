@@ -65,6 +65,14 @@ export const VERDICT_RULES = {
       "The grant has no defensible valuation basis, so the counter asks for the 409A and the " +
       "fully diluted share count before anything else.",
   },
+  BELOW_MINIMUM_NO_MARKET_SUPPORT: {
+    id: "R-10",
+    name: "offer_below_stated_minimum_reached_without_market_support",
+    explanation:
+      "The offer is below the stated minimum and the counter does reach that floor, but no counter the market " +
+      "evidence supports gets there. The increment that closes the gap must be argued on grounds other than " +
+      "comparables. This is a hard counter, not a walk.",
+  },
   PREFERENCE_DERIVED_COUNTER: {
     id: "R-09",
     name: "preference_derived_counter_no_market_evidence",

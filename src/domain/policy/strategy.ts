@@ -71,7 +71,9 @@ function pickVerdict(args: {
   offerBelowMinimum: boolean;
   counterReachesMinimum: boolean;
   hasAsk: boolean;
-  /** True when the axis that actually carries the ask has no evidence bounding it. */
+  /** Does the counter the EVIDENCE supports reach the floors? Drives the verdict wording. */
+  evidenceReachesMinimum: boolean;
+  /** True when ANY axis carrying a delta has no evidence bounding it. */
   askUnboundedByEvidence: boolean;
   stretchAnchor: boolean;
   fullyPriced: boolean;
@@ -95,7 +97,15 @@ function pickVerdict(args: {
     constraints.push(CONSTRAINT.WALK_BELOW_MINIMUM);
     return { verdict: "walk", rule: VERDICT_RULES.BELOW_MINIMUM_NO_PATH };
   }
-  if (offerBelowMinimum) return { verdict: "counter_hard", rule: VERDICT_RULES.BELOW_MINIMUM_FEASIBLE };
+  if (offerBelowMinimum) {
+    // Reaching the floor and reaching it ON THE EVIDENCE are different states.
+    // R-03 asserts market support in so many words, so it may only be selected
+    // when the evidence-supported counter — not merely the actual ask — gets
+    // there. Otherwise the brief would record the failure and then contradict it.
+    return args.evidenceReachesMinimum
+      ? { verdict: "counter_hard", rule: VERDICT_RULES.BELOW_MINIMUM_FEASIBLE }
+      : { verdict: "counter_hard", rule: VERDICT_RULES.BELOW_MINIMUM_NO_MARKET_SUPPORT };
+  }
   if (stretchAnchor) return { verdict: "counter_hard", rule: VERDICT_RULES.STRETCH_BEYOND_EVIDENCE };
   if (hasAsk) {
     // An ask that no comparable bounds is not a "within band" ask, and the rule
@@ -261,11 +271,39 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   // --- Minimum feasibility -----------------------------------------------------
   //
   // TWO separate questions, deliberately not conflated:
-  //   * does an EVIDENCE-SUPPORTED counter reach the minimum?  -> drives the failure
-  //   * does the counter we actually make reach it?            -> drives the walk gate
+  //   * does an EVIDENCE-SUPPORTED counter reach the minimum?  -> the failure, AND
+  //     the verdict rule, because only that rule may assert market support
+  //   * does the counter we actually make reach it?            -> the walk gate only
   // A user who authorized a stretch has a path even where comparables do not
-  // support one. They should be told both facts, not just the discouraging one.
+  // support one. They should be told both facts, not just the discouraging one —
+  // and the two facts must never be reported using each other's words.
   let offerBelowMinimum = false;
+
+  // The counter RESTRICTED to what each axis's OWN evidence bounds. Read as
+  // functions rather than constants because the floors below still move the asks,
+  // and every reader of these numbers must see the post-floor state.
+  //
+  // Certified PER AXIS, never by a global "some evidence exists" flag: a one-time
+  // interval says nothing about recurring headroom, and an NPV per unit is a
+  // conversion rate rather than employer headroom. A leg with no evidence of its
+  // own contributes just what the offer already puts on the table, which is money
+  // in hand rather than a claim about the market.
+  const supportedRecurringAsk = (): Money =>
+    allocation.supportedRecurring === null
+      ? offer.recurringCash
+      : max(offer.recurringCash, min(askRecurring, allocation.supportedRecurring));
+  const supportedOneTimeAsk = (): Money =>
+    allocation.supportedOneTime === null
+      ? offer.oneTimeCash
+      : max(offer.oneTimeCash, min(askOneTime, allocation.supportedOneTime));
+  const evidenceSupportedQualifying = (): Money =>
+    recurringEquivalent({
+      recurring: supportedRecurringAsk(),
+      oneTime: supportedOneTimeAsk(),
+      equityValue: supportedEquityValue,
+      allowSubstitution: prefs.allowSubstitution,
+      bridgeYears,
+    });
 
   const minimumOneTime = prefs.minimumOneTime;
   if (minimumOneTime) {
@@ -354,27 +392,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     }
 
     // --- Is there an EVIDENCE-SUPPORTED counter that reaches the minimum? -----
-    //
-    // Certified PER AXIS, never by a global "some evidence exists" flag. A
-    // one-time interval says nothing about recurring headroom, and an NPV per
-    // unit is a conversion rate rather than employer headroom. Each leg counts
-    // only up to what its OWN evidence bounds; a leg with no evidence of its own
-    // contributes just what the offer already puts on the table, which is money
-    // in hand rather than a claim about the market.
-    const supportedRecurringAsk =
-      ceilingA === null ? offer.recurringCash : max(offer.recurringCash, min(askRecurring, ceilingA));
-    const supportedOneTimeAsk =
-      allocation.supportedOneTime === null
-        ? offer.oneTimeCash
-        : max(offer.oneTimeCash, min(askOneTime, allocation.supportedOneTime));
-    const evidenceSupportedQualifying = recurringEquivalent({
-      recurring: supportedRecurringAsk,
-      oneTime: supportedOneTimeAsk,
-      equityValue: supportedEquityValue,
-      allowSubstitution: prefs.allowSubstitution,
-      bridgeYears,
-    });
-    const recurringMinimumReached = cmp(evidenceSupportedQualifying, M) >= 0;
+    const recurringMinimumReached = cmp(evidenceSupportedQualifying(), M) >= 0;
     if (!recurringMinimumReached) {
       failures.push("no_evidence_supported_counter_reaches_minimum");
       constraints.push(CONSTRAINT.MINIMUM_UNREACHABLE);
@@ -405,10 +423,20 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
     }
   }
 
-  // Whether the counter we are actually going to make clears the stated floors,
-  // computed AFTER every authorized raise. This is the walk gate.
+  // Two gates over the stated floors, computed AFTER every authorized raise.
+  //
+  //   counterReachesMinimum  — the counter we will ACTUALLY make. This and only
+  //                            this is the walk gate: a user who authorized a
+  //                            stretch has a path, and must not be told to walk.
+  //   evidenceReachesMinimum — the counter the EVIDENCE supports. This and only
+  //                            this may select a rule whose words assert that
+  //                            market data backs the counter.
   let counterReachesMinimum = true;
-  if (minimumOneTime && cmp(askOneTime, minimumOneTime) < 0) counterReachesMinimum = false;
+  let evidenceReachesMinimum = true;
+  if (minimumOneTime) {
+    if (cmp(askOneTime, minimumOneTime) < 0) counterReachesMinimum = false;
+    if (cmp(supportedOneTimeAsk(), minimumOneTime) < 0) evidenceReachesMinimum = false;
+  }
   if (M) {
     const finalQualifying = recurringEquivalent({
       recurring: askRecurring,
@@ -418,6 +446,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
       bridgeYears,
     });
     if (cmp(finalQualifying, M) < 0) counterReachesMinimum = false;
+    if (cmp(evidenceSupportedQualifying(), M) < 0) evidenceReachesMinimum = false;
   }
 
   // --- Push the recurring ask back down into a requestable base ----------------
@@ -453,7 +482,9 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
         ? `${gapRationale} Raised to ${formatUSD(askRecurring)} by the stated recurring minimum, held at or below ` +
           "the recurring evidence ceiling, so this floor is what the comparables support."
         : gapRationale,
-      calculationId: CALC.DELTA_A,
+      // The number's proximate origin, so the trace names the step that produced
+      // it: a floor-raised ask did not come out of the lambda allocation alone.
+      calculationId: minimumFloorApplied ? CALC.MINIMUM_FLOOR : CALC.DELTA_A,
     });
     // The SAME movement expressed as base salary — a different number, and the one
     // a recruiter can actually put in a requisition. Tagged so nothing confuses them.
@@ -513,23 +544,20 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
 
   const hasAsk = componentRequests.length > 0;
 
-  // The BINDING axis is the highest-priority axis that actually carries a delta,
-  // and whether the ask is bounded by evidence is a property of THAT axis. A
-  // recurring ask produced by target/lambda with no recurring comparables is
-  // bounded by nothing at all, and no rule may claim market evidence backs it.
+  // The evidence claim applies to the WHOLE ask, so the unbounded status is ORed
+  // across every axis carrying a positive delta. Stopping at the highest-priority
+  // axis let an evidence-bounded recurring leg vouch for an equity leg that no
+  // unit ceiling bounds — R-04 would then claim comparables back all of it.
   const askUnboundedByEvidence =
-    deltaRecurring.micros > 0n
-      ? allocation.supportedRecurring === null
-      : deltaOneTime.micros > 0n
-        ? allocation.supportedOneTime === null
-        : askUnits > offeredUnits
-          ? !equityAskIsEvidenceBounded
-          : false;
+    (deltaRecurring.micros > 0n && allocation.supportedRecurring === null) ||
+    (deltaOneTime.micros > 0n && allocation.supportedOneTime === null) ||
+    (askUnits > offeredUnits && !equityAskIsEvidenceBounded);
 
   const { verdict, rule } = pickVerdict({
     inputs,
     offerBelowMinimum,
     counterReachesMinimum,
+    evidenceReachesMinimum,
     hasAsk,
     askUnboundedByEvidence,
     stretchAnchor,
