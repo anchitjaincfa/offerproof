@@ -167,12 +167,27 @@ export async function markSent(input: {
   readonly leaseToken: string;
   readonly now?: Date;
   readonly db?: Db;
+  /**
+   * Overwrite the payload once the message is delivered.
+   *
+   * Set for anything whose payload is itself a credential — the login email
+   * carries a live magic link, and a delivered row has no further use for it.
+   * The row survives for the audit trail; the secret does not.
+   */
+  readonly clearPayload?: boolean;
 }): Promise<boolean> {
   const now = input.now ?? new Date();
   const db = input.db ?? getDb();
   const rows = await db
     .update(outboxMessages)
-    .set({ state: "sent", sentAt: now, leaseToken: null, leaseUntil: null, errorJson: null })
+    .set({
+      state: "sent",
+      sentAt: now,
+      leaseToken: null,
+      leaseUntil: null,
+      errorJson: null,
+      ...(input.clearPayload ? { payloadJson: { redacted: true } } : {}),
+    })
     .where(messageFence(input.id, input.leaseToken, now))
     .returning({ id: outboxMessages.id });
   return rows.length > 0;

@@ -6,3 +6,4 @@ export * from "./steps";
 export * from "./outbox";
 export * from "./runner";
 export * from "./coordinator";
+export * from "./email";

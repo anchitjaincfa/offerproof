@@ -31,6 +31,8 @@ export function magicLinkDigest(token: string): string {
 }
 
 export interface IssuedMagicLink {
+  /** Row id. Safe to log and to use as an outbox dedupe key; the token is not. */
+  readonly tokenId: string;
   readonly token: string;
   readonly emailNormalized: string;
   readonly expiresAt: Date;
@@ -68,20 +70,24 @@ export async function issueMagicLink(input: {
 
   const expiresAt = magicLinkExpiryFrom(now, MAGIC_LINK_TTL_MS);
 
-  await db.insert(magicLinkTokens).values({
-    emailNormalized,
-    userId: existing?.id ?? null,
-    tokenDigest: magicLinkDigest(token),
-    purpose: input.purpose ?? "login",
-    redirectPath,
-    requestedAt: now,
-    expiresAt,
-    // The prefix, digested. The buckets and this column must never hold a
-    // plaintext address list.
-    requestIpDigest: pepperedDigest(ipPrefix(input.ip), magicLinkPepper()),
-  });
+  const [inserted] = await db
+    .insert(magicLinkTokens)
+    .values({
+      emailNormalized,
+      userId: existing?.id ?? null,
+      tokenDigest: magicLinkDigest(token),
+      purpose: input.purpose ?? "login",
+      redirectPath,
+      requestedAt: now,
+      expiresAt,
+      // The prefix, digested. The buckets and this column must never hold a
+      // plaintext address list.
+      requestIpDigest: pepperedDigest(ipPrefix(input.ip), magicLinkPepper()),
+    })
+    .returning({ id: magicLinkTokens.id });
 
-  return { token, emailNormalized, expiresAt, redirectPath };
+  if (!inserted) throw new Error("failed to issue magic link");
+  return { tokenId: inserted.id, token, emailNormalized, expiresAt, redirectPath };
 }
 
 /**

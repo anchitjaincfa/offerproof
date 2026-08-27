@@ -229,7 +229,15 @@ export async function tick(input: TickInput): Promise<TickResult> {
       if (outOfTime()) break;
       try {
         await input.send(message);
-        if (await markSent({ id: message.id, leaseToken: message.leaseToken, db })) sent += 1;
+        const acked = await markSent({
+          id: message.id,
+          leaseToken: message.leaseToken,
+          db,
+          // A delivered login email's payload is a live magic link. Keep the
+          // row for the audit trail, drop the credential.
+          clearPayload: message.kind === "email",
+        });
+        if (acked) sent += 1;
       } catch (error) {
         await markFailed({
           id: message.id,
