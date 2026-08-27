@@ -24,7 +24,7 @@ jobs:
       - name: Open PR
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
-          if git diff --quiet HEAD -- package-lock.json; then echo "lockfile unchanged"; exit 0; fi
+          if [ -z "$(git status --porcelain package-lock.json)" ]; then echo "lockfile unchanged"; exit 0; fi
           git config user.name  'offerproof-bot'
           git config user.email 'bot@users.noreply.github.com'
           BR="generated/lockfile-${{ github.run_id }}"
