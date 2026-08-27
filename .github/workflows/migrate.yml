@@ -1,0 +1,37 @@
+# Migrations apply ONLY from main, only from CI, under an advisory lock.
+# Never `drizzle-kit push` — generated SQL is reviewed, then applied verbatim.
+name: migrate
+on: { workflow_dispatch: {} }
+concurrency: { group: migrate, cancel-in-progress: false }
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with: { ref: main }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: '22.x', cache: npm }
+      - run: npm ci
+      - name: Apply migrations
+        env:
+          DATABASE_URL_UNPOOLED: '${{ secrets.DATABASE_URL_UNPOOLED }}'
+        run: node scripts/migrate.mjs
+      - name: Verify the schema landed and the barrier exists
+        env:
+          DATABASE_URL_UNPOOLED: '${{ secrets.DATABASE_URL_UNPOOLED }}'
+        run: |
+          node -e "
+          const postgres = require('postgres');
+          const sql = postgres(process.env.DATABASE_URL_UNPOOLED, { max: 1 });
+          (async () => {
+            const t = await sql\`SELECT table_name FROM information_schema.tables WHERE table_schema='offerproof' ORDER BY 1\`;
+            console.log('tables:', t.length);
+            const c = await sql\`
+              SELECT conname FROM pg_constraint
+              WHERE conrelid = 'offerproof.benchmark_contributions'::regclass
+                AND contype IN ('c','f')\`;
+            console.log('benchmark_contributions constraints:', c.map(r => r.conname).join(', '));
+            if (c.length === 0) { console.error('FAIL: the demo-contamination barrier is missing'); process.exit(1); }
+            await sql.end();
+          })().catch(e => { console.error(e.message); process.exit(1); });
+          "
