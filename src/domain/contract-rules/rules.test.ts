@@ -4,11 +4,11 @@ import { extractDurations } from "./duration";
 import { ADVERSARIAL_CORPUS, CLAUSE_CORPUS } from "./fixtures";
 import { PROHIBITED_PHRASES, collectStrings, findProhibited } from "./prohibited";
 import { RULES, ruleById } from "./rules";
-import { SEVERITY_RANK, type ClauseInput } from "./types";
+import { SEVERITY_RANK, type ClauseInput, type RuleContext } from "./types";
 
-const CTX = { state: "California" };
+const CTX: RuleContext = { state: "California" };
 
-function findingFor(clauses: readonly ClauseInput[], ruleId: string, ctx = CTX) {
+function findingFor(clauses: readonly ClauseInput[], ruleId: string, ctx: RuleContext = CTX) {
   return analyzeClauses(clauses, ctx).findings.find((f) => f.ruleId === ruleId);
 }
 

@@ -14,6 +14,13 @@ export interface UserPreferences {
   readonly targetRecurring: Money | null;
   readonly minimumRecurring: Money | null;
   readonly targetOneTime: Money | null;
+  readonly minimumOneTime: Money | null;
+  /**
+   * Equity has no user-anchored target in most engagements, so the C-axis ask is
+   * derived from a published per-policy uplift instead. Stated here so the page
+   * can name the assumption rather than implying the user chose it.
+   */
+  readonly equityUpliftByPolicy: Readonly<Record<PolicyName, number>> | null;
   /** Whether a hard RECURRING minimum may be satisfied by one-time cash or equity. */
   readonly allowSubstitution: boolean;
   readonly authorizeStretch: boolean;
@@ -45,8 +52,23 @@ export interface EvidenceInterval {
   readonly sourceKeys: readonly string[];
 }
 
+/**
+ * What quantity a request is denominated in.
+ *
+ * An A-axis delta can be either BASE SALARY or EXPECTED RECURRING CASH, and those
+ * are different numbers — the whole unit-discipline rule of the policy turns on
+ * not confusing them. A consumer that cannot tell which it holds will render the
+ * wrong figure, so the unit travels with the value.
+ */
+export type RequestUnit =
+  | "base_salary"
+  | "recurring_cash"
+  | "one_time_cash"
+  | "equity_units";
+
 export interface ComponentRequest {
   readonly axis: Axis;
+  readonly unit: RequestUnit;
   readonly label: string;
   /** The increase over what is already offered. */
   readonly delta: Money;
@@ -66,9 +88,23 @@ export type StrategyFailure =
 
 export interface AskLadderItem {
   readonly tier: "must_have" | "should_have" | "nice_to_have";
-  readonly axis: Axis;
+  /** Null for genuinely non-monetary asks — "get the bonus terms in writing". */
+  readonly axis: Axis | null;
   readonly label: string;
   readonly detail: string;
+}
+
+/**
+ * The NAMED rule that produced the verdict.
+ *
+ * A verdict the product cannot name is a verdict it cannot defend, and `walk` in
+ * particular is only permitted under a named rule. Carrying it on the decision
+ * keeps the customer brief and the operator console from disagreeing about why.
+ */
+export interface VerdictRule {
+  readonly id: string;
+  readonly name: string;
+  readonly explanation: string;
 }
 
 /**
@@ -78,6 +114,7 @@ export interface AskLadderItem {
 export interface StrategyDecision {
   readonly policyVersion: string;
   readonly verdict: Verdict;
+  readonly verdictRule: VerdictRule;
   readonly selectedPolicy: PolicyName;
   readonly lambda: number;
   readonly openingAnchorRecurring: Money;
@@ -93,4 +130,6 @@ export interface StrategyDecision {
   readonly uncertainties: readonly string[];
   readonly calculationIds: readonly string[];
   readonly evidenceIds: readonly string[];
+  /** The market band the ask was reasoned against, carried so the brief can show it. */
+  readonly evidenceInterval: EvidenceInterval | null;
 }
