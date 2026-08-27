@@ -160,13 +160,20 @@ describe("text normalization", () => {
     expect(htmlToPlainText(html)).toContain("Item 5.02 — departure");
   });
 
-  it("does not break a sentence on an abbreviation", () => {
+  it("does not break a sentence on a middle initial or an abbreviation", () => {
     const c = "Mr. David A. Zinsner assumed the role of principal accounting officer. Next sentence.";
     const i = c.indexOf("assumed");
     const span = sentenceSpan(c, i, i + 7);
     expect(c.slice(span.start, span.end)).toBe(
       "Mr. David A. Zinsner assumed the role of principal accounting officer.",
     );
+  });
+
+  it("still ends a sentence at a real full stop", () => {
+    const c = "The plan was completed. A second plan began in 2026.";
+    const i = c.indexOf("second");
+    const span = sentenceSpan(c, i, i + 6);
+    expect(c.slice(span.start, span.end)).toBe("A second plan began in 2026.");
   });
 });
 

@@ -64,9 +64,14 @@ const ABBREVIATIONS = [
   "No.", "U.S.", "St.", "Jr.", "Sr.", "vs.", "approx.",
 ];
 
+/** `index` is the position of the "." being considered as a sentence end. */
 function endsWithAbbreviation(text: string, index: number): boolean {
   const window = text.slice(Math.max(0, index - 12), index + 1);
-  return ABBREVIATIONS.some((a) => window.endsWith(a));
+  if (ABBREVIATIONS.some((a) => window.endsWith(a))) return true;
+  // A lone capital before the period is a middle initial — "David A. Zinsner" —
+  // not the end of a sentence. Without this, an officer's name gets cut in half
+  // and the quoted passage stops looking like the filing.
+  return /(?:^|[\s("'\u2018\u201c])[A-Z]\.$/.test(window);
 }
 
 /**

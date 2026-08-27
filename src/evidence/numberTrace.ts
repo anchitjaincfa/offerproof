@@ -41,8 +41,24 @@ const DATE_LIKE: readonly RegExp[] = [
   /\bFY\s?(?:19|20)?\d{2}\b/g,
 ];
 
-function stripDates(text: string): string {
+/**
+ * Identifiers that merely LOOK numeric. An SEC form type, an item number and an
+ * accession number are names, not quantities, and treating "10-Q" as the number
+ * ten would strike every correctly-cited finding in the brief.
+ */
+const IDENTIFIER_LIKE: readonly RegExp[] = [
+  /\b\d{10}-\d{2}-\d{6}\b/g,
+  /\bItem\s+\d{1,2}\.\d{2}\b/gi,
+  /\b\d{1,2}-[A-Z]{1,3}(?:\/A)?\b/g,
+  /\bCIK\s*#?\s*\d{1,10}\b/gi,
+  /\bSection\s+\d{1,3}[A-Za-z]?(?:\(\w+\))?\b/g,
+  /\bNote\s+\d{1,2}\b/g,
+];
+
+function stripNonQuantities(text: string): string {
   let out = text;
+  // Identifiers first: "Item 5.02" must not leave "5.02" behind.
+  for (const re of IDENTIFIER_LIKE) out = out.replace(re, " ");
   for (const re of DATE_LIKE) out = out.replace(re, " ");
   return out;
 }
@@ -143,7 +159,7 @@ export function validateNumberTrace(
   const quotedText = [...supporting.map((p) => p.exactText), ...claim.quotes.map((q) => q.text)].join("\n");
 
   const untraced: string[] = [];
-  for (const match of stripDates(claim.text).matchAll(NUMERIC_TOKEN)) {
+  for (const match of stripNonQuantities(claim.text).matchAll(NUMERIC_TOKEN)) {
     const token = match[0];
     if (declaredOk.some((d) => d.includes(token) || token.includes(d))) continue;
     if (quotedText.includes(token)) continue;

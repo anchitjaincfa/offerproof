@@ -193,8 +193,22 @@ describe("validateNumberTrace", () => {
   });
 
   it("does not mistake dates for quantities", () => {
-    const c = claimOf({ text: "Disclosed in the 10-Q filed 2026-05-04, and again on June 27, 2026 in Q2." });
+    const c = claimOf({ text: "Disclosed in the filing of 2026-05-04, and again on June 27, 2026 in Q2." });
     expect(validateNumberTrace(c, [calc]).untraced).toEqual([]);
+  });
+
+  it("does not mistake SEC identifiers for quantities", () => {
+    const c = claimOf({
+      text:
+        "Restructuring charges were disclosed under Item 5.02 of the 10-Q filed 2026-07-24 " +
+        "(accession 0000050863-26-000157), see Note 6.",
+    });
+    expect(validateNumberTrace(c, [calc]).untraced).toEqual([]);
+  });
+
+  it("still catches a real quantity hiding next to an identifier", () => {
+    const c = claimOf({ text: "The 10-Q discloses a charge of $4,240 million." });
+    expect(validateNumberTrace(c, [calc]).untraced).toContain("$4,240");
   });
 
   it("accepts a number that appears verbatim in a supporting passage", () => {
