@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodeDeep } from "@/contracts/wire";
-import type { Axis, Money } from "@/contracts/money";
-import type { PolicyName, StrategyDecision } from "@/contracts/policy";
+import type { Money } from "@/contracts/money";
+import type { PolicyName, RequestUnit, StrategyDecision } from "@/contracts/policy";
 import { money } from "@/domain/money/money";
 import { timesCount } from "@/domain/quantity/count";
 import { allocate, allocatedRecurringTotal } from "./allocation";
@@ -35,8 +35,8 @@ function grid(): PolicyInputs[] {
 
 const GRID = grid();
 
-function askByAxis(d: StrategyDecision, axis: Axis): Money | null {
-  const r = d.componentRequests.find((x) => x.axis === axis);
+function askByUnit(d: StrategyDecision, unit: RequestUnit): Money | null {
+  const r = d.componentRequests.find((x) => x.unit === unit);
   return r ? r.absoluteAsk : null;
 }
 
@@ -64,19 +64,53 @@ describe(`metamorphic invariants over ${GRID.length} deterministic scenarios`, (
     }
   });
 
+  it("tags every request with the unit it is denominated in", () => {
+    for (const s of GRID) {
+      const d = decideStrategy(s);
+      for (const r of d.componentRequests) {
+        if (r.unit === "base_salary" || r.unit === "recurring_cash") expect(r.axis).toBe("A_recurring_cash");
+        if (r.unit === "one_time_cash") expect(r.axis).toBe("B_one_time_cash");
+        if (r.unit === "equity_units") expect(r.axis).toBe("C_equity");
+      }
+      // A recurring ask always ships both units, because they are different numbers.
+      const units = d.componentRequests.filter((r) => r.axis === "A_recurring_cash").map((r) => r.unit);
+      expect(units.length === 0 || units.length === 2).toBe(true);
+    }
+  });
+
+  it("always names the rule that produced the verdict", () => {
+    const seen = new Set<string>();
+    for (const s of GRID) {
+      const d = decideStrategy(s);
+      expect(d.verdictRule.id).toMatch(/^R-\d\d$/);
+      expect(d.verdictRule.name.length).toBeGreaterThan(0);
+      expect(d.verdictRule.explanation.length).toBeGreaterThan(20);
+      if (d.verdict === "walk") {
+        expect(d.constraintsApplied.some((c) => c.startsWith("walk_rule:"))).toBe(true);
+      }
+      seen.add(d.verdictRule.id);
+    }
+    expect(seen.size).toBeGreaterThan(1);
+  });
+
   it("every monetary ask is at least the corresponding offered component", () => {
     for (const s of GRID) {
       const d = decideStrategy(s);
       expect(d.openingAnchorRecurring.micros).toBeGreaterThanOrEqual(s.offer.recurringCash.micros);
       expect(d.requestedBaseSalary.micros).toBeGreaterThanOrEqual(s.offer.baseSalary.micros);
 
-      const askA = askByAxis(d, "A_recurring_cash");
+      const askA = askByUnit(d, "recurring_cash");
       if (askA) expect(askA.micros).toBeGreaterThanOrEqual(s.offer.recurringCash.micros);
 
-      const askB = askByAxis(d, "B_one_time_cash");
+      // The base-salary request is a DIFFERENT number in a different unit, and is
+      // checked against the offered base rather than against recurring cash.
+      const askBase = askByUnit(d, "base_salary");
+      if (askBase) expect(askBase.micros).toBeGreaterThanOrEqual(s.offer.baseSalary.micros);
+
+      const askB = askByUnit(d, "one_time_cash");
       if (askB) expect(askB.micros).toBeGreaterThanOrEqual(s.offer.oneTimeCash.micros);
 
-      const askC = askByAxis(d, "C_equity");
+      const askC = askByUnit(d, "equity_units");
       if (askC && s.evidence.equityNpvPerUnit) {
         expect(askC.micros).toBeGreaterThanOrEqual(
           timesCount(s.evidence.equityNpvPerUnit, s.offer.equityUnits ?? 0).micros,
@@ -120,7 +154,7 @@ describe(`metamorphic invariants over ${GRID.length} deterministic scenarios`, (
             );
             expect(d.openingAnchorRecurring.micros).toBeGreaterThanOrEqual(prevA);
             expect(d.requestedBaseSalary.micros).toBeGreaterThanOrEqual(prevBase);
-            const askB = askByAxis(d, "B_one_time_cash");
+            const askB = askByUnit(d, "one_time_cash");
             const bMicros = askB ? askB.micros : 0n;
             if (prevB > 0n) expect(bMicros).toBeGreaterThanOrEqual(prevB);
             prevA = d.openingAnchorRecurring.micros;

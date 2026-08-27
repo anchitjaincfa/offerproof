@@ -26,6 +26,10 @@ export const CONSTRAINT = {
   SUBSTITUTION_ALLOWED: "recurring_minimum_may_be_met_by_one_time_or_equity",
   SUBSTITUTION_DISALLOWED: "recurring_minimum_requires_recurring_cash",
   BASE_FLOOR: "requested_base_floored_at_offered_base",
+  EQUITY_UPLIFT_FROM_PREFS: "equity_uplift_from_user_supplied_policy_table",
+  EQUITY_UPLIFT_DEFAULT: "equity_uplift_default_applied_not_user_chosen",
+  ONE_TIME_MINIMUM_UNREACHED: "one_time_minimum_not_reached_by_evidence_supported_counter",
+  ONE_TIME_MINIMUM_RAISED: "one_time_minimum_raised_ask_above_evidence_ceiling",
   WALK_OVERRIDE: "walk_rule:explicit_user_override",
   WALK_DISQUALIFIER: "walk_rule:hard_disqualifier",
   WALK_BELOW_MINIMUM: "walk_rule:offer_below_minimum_and_no_supported_counter",
@@ -38,6 +42,7 @@ export const CALC = {
   DELTA_B: "calc:B:one_time_allocation_bridged",
   DELTA_C: "calc:C:equity_units_from_labelled_npv",
   REQUESTED_BASE: "calc:A:ask_pushed_down_to_base",
+  EQUITY_UPLIFT: "calc:C:policy_equity_uplift",
   UPSIDE: "calc:A:upside_request_no_lambda",
   MINIMUM_CHECK: "calc:M:minimum_feasibility",
 } as const;

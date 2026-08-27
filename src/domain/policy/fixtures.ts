@@ -7,6 +7,8 @@ export function prefs(overrides: Partial<UserPreferences> = {}): UserPreferences
     targetRecurring: money(280_000),
     minimumRecurring: null,
     targetOneTime: null,
+    minimumOneTime: null,
+    equityUpliftByPolicy: null,
     allowSubstitution: false,
     authorizeStretch: false,
     bridgeYears: 2,

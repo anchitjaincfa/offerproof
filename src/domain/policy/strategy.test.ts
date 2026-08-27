@@ -8,7 +8,8 @@ import { allocate } from "./allocation";
 import { CALC, CONSTRAINT } from "./constraints";
 import { evidence, inputs, interval, normalized, prefs } from "./fixtures";
 import { liftBaseToRecurring, pushRecurringToBase } from "./inputs";
-import { decideStrategy } from "./strategy";
+import { DEFAULT_EQUITY_UPLIFT, decideStrategy } from "./strategy";
+import { VERDICT_RULES } from "./verdict-rules";
 
 describe("unit discipline", () => {
   it("lifts a base-salary ceiling into the recurring domain before comparing", () => {
@@ -274,6 +275,196 @@ describe("an offer that is not fully priced", () => {
   it("treats an absent completeness input as fully priced", () => {
     const d = decideStrategy(inputs());
     expect(d.constraintsApplied).not.toContain(CONSTRAINT.OFFER_NOT_FULLY_PRICED);
+  });
+});
+
+describe("request units", () => {
+  const d = decideStrategy({
+    ...inputs(),
+    offer: normalized({ oneTimeCash: money(20_000), equityUnits: 5_000 }),
+    evidence: evidence({ oneTimeCash: interval(20_000, 60_000, 120_000), equityNpvPerUnit: money(12) }),
+  });
+
+  it("ships recurring cash and base salary as SEPARATE requests in different units", () => {
+    const recurring = d.componentRequests.find((r) => r.unit === "recurring_cash")!;
+    const base = d.componentRequests.find((r) => r.unit === "base_salary")!;
+    expect(recurring).toBeDefined();
+    expect(base).toBeDefined();
+    expect(recurring.axis).toBe("A_recurring_cash");
+    expect(base.axis).toBe("A_recurring_cash");
+    // 295,000 of recurring cash is 250,000 of base under a 1.18 factor. Rendering
+    // either number under the other label is the bug this field exists to prevent.
+    expect(recurring.absoluteAsk.micros).toBe(money(295_000).micros);
+    expect(base.absoluteAsk.micros).toBe(money(250_000).micros);
+    expect(base.absoluteAsk.micros).not.toBe(recurring.absoluteAsk.micros);
+    expect(base.rationale).toContain("NEW employer");
+  });
+
+  it("tags one-time cash and equity with their own units", () => {
+    expect(d.componentRequests.find((r) => r.unit === "one_time_cash")!.axis).toBe("B_one_time_cash");
+    const c = d.componentRequests.find((r) => r.unit === "equity_units")!;
+    expect(c.axis).toBe("C_equity");
+    expect(c.label).toContain("units total");
+  });
+});
+
+describe("verdict rules", () => {
+  it("names R-05 on an accept", () => {
+    const offer = normalized({ baseSalary: money(300_000), recurringCash: money(354_000) });
+    const d = decideStrategy(inputs({ offer }));
+    expect(d.verdict).toBe("accept");
+    expect(d.verdictRule).toEqual(VERDICT_RULES.ACCEPT_AT_OR_ABOVE_TARGET);
+    expect(d.verdictRule.id).toBe("R-05");
+  });
+
+  it("names R-04 on an ordinary counter", () => {
+    const d = decideStrategy(inputs());
+    expect(d.verdictRule.id).toBe("R-04");
+  });
+
+  it("names R-01 when there is no path to the minimum, and R-03 when there is", () => {
+    const offer = normalized({ baseSalary: money(250_000), bonusPct: 0, attainmentPrior: 0, recurringCash: money(250_000) });
+    const p = prefs({ targetRecurring: money(400_000), minimumRecurring: money(350_000) });
+    const ev = evidence({ baseSalary: interval(260_000, 280_000, 300_000) });
+
+    const noPath = decideStrategy(inputs({ offer, prefs: p, evidence: ev }));
+    expect(noPath.verdict).toBe("walk");
+    expect(noPath.verdictRule.id).toBe("R-01");
+
+    // Authorizing a stretch creates a path. It is not an evidence-backed one, and
+    // the failure still says so — but it is not a walk.
+    const withStretch = decideStrategy(
+      inputs({ offer, prefs: prefs({ ...p, authorizeStretch: true }), evidence: ev }),
+    );
+    expect(withStretch.verdict).toBe("counter_hard");
+    expect(withStretch.verdictRule.id).toBe("R-03");
+    expect(withStretch.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+  });
+
+  it("names R-00 and R-02 on the two non-numeric walks", () => {
+    expect(decideStrategy(inputs({ walkOverride: { reason: "withdrew" } })).verdictRule.id).toBe("R-00");
+    expect(
+      decideStrategy(inputs({ hardDisqualifiers: [{ key: "k", detail: "d" }] })).verdictRule.id,
+    ).toBe("R-02");
+  });
+
+  it("names R-07 and R-08 when the counter is a request for missing information", () => {
+    const offer = normalized({ baseSalary: money(300_000), recurringCash: money(354_000) });
+    const unpriced = decideStrategy(
+      inputs({
+        offer,
+        completeness: {
+          unknownComponentKinds: ["target_bonus"],
+          recurringCashIsLowerBound: true,
+          oneTimeCashIsLowerBound: false,
+          isFullyPriced: false,
+        },
+      }),
+    );
+    expect(unpriced.verdictRule.id).toBe("R-07");
+
+    const noBasis = decideStrategy(
+      inputs({ offer: { ...offer, equityUnits: 1_000, equityValueState: "equity_value_unknown" } }),
+    );
+    expect(noBasis.verdictRule.id).toBe("R-08");
+  });
+});
+
+describe("evidence interval travels with the decision", () => {
+  it("carries the band the ask was reasoned against", () => {
+    const band = interval(210_000, 232_000, 250_000);
+    const d = decideStrategy({ ...inputs(), evidence: evidence({ baseSalary: band }) });
+    expect(d.evidenceInterval).not.toBeNull();
+    expect(d.evidenceInterval!.p75.micros).toBe(money(250_000).micros);
+    expect(d.evidenceInterval!.n).toBe(band.n);
+  });
+
+  it("is null when nothing anchored the ask", () => {
+    const d = decideStrategy({ ...inputs(), evidence: evidence({ baseSalary: null }) });
+    expect(d.evidenceInterval).toBeNull();
+  });
+});
+
+describe("equity uplift", () => {
+  // No cash gap, so nothing routes to equity from the allocation. The C-axis ask
+  // then comes entirely from the published per-policy uplift.
+  const offer = normalized({ baseSalary: money(300_000), recurringCash: money(354_000), equityUnits: 5_000 });
+  const ev = evidence({ equityNpvPerUnit: money(12) });
+
+  it("applies the published default and says the user did not choose it", () => {
+    const d = decideStrategy(inputs({ offer, evidence: ev }));
+    const c = d.componentRequests.find((r) => r.unit === "equity_units")!;
+    expect(DEFAULT_EQUITY_UPLIFT.balanced).toBe(0.2);
+    expect(c.label).toContain("6,000"); // 5,000 + 20%
+    expect(d.constraintsApplied).toContain(CONSTRAINT.EQUITY_UPLIFT_DEFAULT);
+    expect(d.uncertainties.join(" ")).toContain("did not choose");
+  });
+
+  it("prefers a user-supplied table and does not claim a default", () => {
+    const d = decideStrategy(
+      inputs({
+        offer,
+        evidence: ev,
+        prefs: prefs({ equityUpliftByPolicy: { conservative: 0.05, balanced: 0.5, assertive: 0.6 } }),
+      }),
+    );
+    expect(d.componentRequests.find((r) => r.unit === "equity_units")!.label).toContain("7,500");
+    expect(d.constraintsApplied).toContain(CONSTRAINT.EQUITY_UPLIFT_FROM_PREFS);
+    expect(d.constraintsApplied).not.toContain(CONSTRAINT.EQUITY_UPLIFT_DEFAULT);
+  });
+
+  it("scales with the risk posture", () => {
+    const ask = (riskPosture: "conservative" | "balanced" | "assertive") =>
+      decideStrategy(inputs({ offer, evidence: ev, prefs: prefs({ riskPosture }) })).componentRequests.find(
+        (r) => r.unit === "equity_units",
+      )!.absoluteAsk.micros;
+    expect(ask("balanced")).toBeGreaterThan(ask("conservative"));
+    expect(ask("assertive")).toBeGreaterThan(ask("balanced"));
+  });
+});
+
+describe("one-time minimum", () => {
+  const offer = normalized({ oneTimeCash: money(20_000) });
+
+  it("reports an unreachable one-time floor rather than clamping to it", () => {
+    const d = decideStrategy(inputs({ offer, prefs: prefs({ minimumOneTime: money(100_000) }) }));
+    expect(d.failures).toContain("no_evidence_supported_counter_reaches_minimum");
+    expect(d.constraintsApplied).toContain(CONSTRAINT.ONE_TIME_MINIMUM_UNREACHED);
+    const b = d.componentRequests.find((r) => r.unit === "one_time_cash");
+    expect(b === undefined || b.absoluteAsk.micros < money(100_000).micros).toBe(true);
+    expect(d.verdict).toBe("walk");
+    expect(d.verdictRule.id).toBe("R-01");
+  });
+
+  it("raises to the floor openly when stretch is authorized", () => {
+    const d = decideStrategy(
+      inputs({ offer, prefs: prefs({ minimumOneTime: money(100_000), authorizeStretch: true }) }),
+    );
+    expect(d.constraintsApplied).toContain(CONSTRAINT.ONE_TIME_MINIMUM_RAISED);
+    expect(d.componentRequests.find((r) => r.unit === "one_time_cash")!.absoluteAsk.micros).toBe(
+      money(100_000).micros,
+    );
+    expect(d.stretchAnchor).toBe(true);
+    expect(d.verdict).toBe("counter_hard");
+  });
+});
+
+describe("non-monetary ladder items", () => {
+  it("carries asks that belong to no axis at all", () => {
+    const d = decideStrategy(inputs());
+    const nonMonetary = d.askLadder.filter((x) => x.axis === null);
+    expect(nonMonetary.length).toBeGreaterThan(0);
+    expect(nonMonetary.map((x) => x.label)).toContain("Severance floor");
+    expect(nonMonetary.map((x) => x.label)).toContain("Bonus terms in writing");
+  });
+
+  it("sorts non-monetary items last within their tier", () => {
+    const d = decideStrategy(inputs());
+    const shouldHave = d.askLadder.filter((x) => x.tier === "should_have");
+    const firstNull = shouldHave.findIndex((x) => x.axis === null);
+    if (firstNull !== -1) {
+      expect(shouldHave.slice(firstNull).every((x) => x.axis === null)).toBe(true);
+    }
   });
 });
 
