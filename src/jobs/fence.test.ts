@@ -120,13 +120,22 @@ describe("the real UPDATE keeps all three fence conditions", () => {
   it("fences step writes on state, token, AND deadline", () => {
     expect(steps).toContain(`eq(researchSteps.state, "running")`);
     expect(steps).toContain("eq(researchSteps.leaseToken, leaseToken)");
-    expect(steps).toContain("leaseUntil} > ${now}");
+    expect(steps).toContain("leaseUntil} > CURRENT_TIMESTAMP");
   });
 
   it("fences outbox writes the same way", () => {
     expect(outbox).toContain(`eq(outboxMessages.state, "sending")`);
     expect(outbox).toContain("eq(outboxMessages.leaseToken, leaseToken)");
-    expect(outbox).toContain("leaseUntil} > ${now}");
+    expect(outbox).toContain("leaseUntil} > CURRENT_TIMESTAMP");
+  });
+
+  it("compares the deadline against DATABASE time, never a caller-supplied Date", () => {
+    // A worker that builds `now` just before expiry and whose statement reaches
+    // Postgres just after would still satisfy `lease_until > supplied_old_now`,
+    // and would complete a step it no longer owns. Only the server clock closes
+    // that window, so the injected-time form must not reappear in the predicate.
+    expect(steps).not.toContain("leaseUntil} > ${now}");
+    expect(outbox).not.toContain("leaseUntil} > ${now}");
   });
 
   it("claims with FOR UPDATE SKIP LOCKED", () => {

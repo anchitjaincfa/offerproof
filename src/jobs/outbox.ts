@@ -150,7 +150,7 @@ function messageFence(id: string, leaseToken: string, now: Date) {
     eq(outboxMessages.id, id),
     eq(outboxMessages.state, "sending"),
     eq(outboxMessages.leaseToken, leaseToken),
-    sql`${outboxMessages.leaseUntil} > ${now}`,
+    sql`${outboxMessages.leaseUntil} > CURRENT_TIMESTAMP`,
   );
 }
 
