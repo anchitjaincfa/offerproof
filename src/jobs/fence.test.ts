@@ -114,8 +114,18 @@ describe("isLeaseExpired", () => {
 });
 
 describe("the real UPDATE keeps all three fence conditions", () => {
-  const steps = readFileSync(fileURLToPath(new URL("./steps.ts", import.meta.url)), "utf8");
-  const outbox = readFileSync(fileURLToPath(new URL("./outbox.ts", import.meta.url)), "utf8");
+  // Strip comments before asserting. These guards are about the SQL that actually
+  // executes; a comment explaining WHY we avoid a construct must not read as a use
+  // of it. (This bit: the previous version failed on its own explanatory note.)
+  const stripComments = (src: string) =>
+    src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+  const steps = stripComments(
+    readFileSync(fileURLToPath(new URL("./steps.ts", import.meta.url)), "utf8"),
+  );
+  const outbox = stripComments(
+    readFileSync(fileURLToPath(new URL("./outbox.ts", import.meta.url)), "utf8"),
+  );
 
   it("fences step writes on state, token, AND deadline", () => {
     expect(steps).toContain(`eq(researchSteps.state, "running")`);
