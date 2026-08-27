@@ -14,12 +14,25 @@ import type { Calculation } from "@/evidence/claim";
  * agent does NOT reimplement any of its arithmetic — it assembles inputs,
  * invokes the engine, and attaches evidence and calculation ids to the result.
  *
- * The engine is injected rather than statically imported, so this module
- * compiles, typechecks and tests before `@/domain/policy` lands. Wiring it up
- * later is one line in a composition module:
+ * The engine is INJECTED rather than statically imported. That keeps the
+ * dependency one-directional: `@/domain` is required to stay pure and
+ * framework-free (the boundary checker forbids `src/domain` from importing
+ * `@/agents`), and an agent reaching into it at module scope would make the
+ * deterministic core's load order depend on the orchestration layer.
  *
- *     import { computeStrategy } from "@/domain/policy";
- *     registerPolicyEngine(computeStrategy);
+ * Wiring it is one adapter in a composition module. Note the input shapes are
+ * NOT identical — the engine takes `PolicyInputs` with `prefs` and its own
+ * evidence type, so the adapter is where that translation belongs, and it is
+ * deliberately not hidden inside either side:
+ *
+ *     import { decideStrategy } from "@/domain/policy";
+ *     registerPolicyEngine((input) =>
+ *       decideStrategy({
+ *         offer: input.offer,
+ *         prefs: input.preferences,
+ *         evidence: toEvidenceCeilings(input.evidence),
+ *       }),
+ *     );
  */
 export interface PolicyEngineInput {
   readonly offer: NormalizedOffer;
