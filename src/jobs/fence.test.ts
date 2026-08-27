@@ -120,13 +120,13 @@ describe("the real UPDATE keeps all three fence conditions", () => {
   it("fences step writes on state, token, AND deadline", () => {
     expect(steps).toContain(`eq(researchSteps.state, "running")`);
     expect(steps).toContain("eq(researchSteps.leaseToken, leaseToken)");
-    expect(steps).toContain("leaseUntil} > CURRENT_TIMESTAMP");
+    expect(steps).toContain("leaseUntil} > clock_timestamp()");
   });
 
   it("fences outbox writes the same way", () => {
     expect(outbox).toContain(`eq(outboxMessages.state, "sending")`);
     expect(outbox).toContain("eq(outboxMessages.leaseToken, leaseToken)");
-    expect(outbox).toContain("leaseUntil} > CURRENT_TIMESTAMP");
+    expect(outbox).toContain("leaseUntil} > clock_timestamp()");
   });
 
   it("compares the deadline against DATABASE time, never a caller-supplied Date", () => {
@@ -136,6 +136,10 @@ describe("the real UPDATE keeps all three fence conditions", () => {
     // that window, so the injected-time form must not reappear in the predicate.
     expect(steps).not.toContain("leaseUntil} > ${now}");
     expect(outbox).not.toContain("leaseUntil} > ${now}");
+    // And not CURRENT_TIMESTAMP either: that is TRANSACTION-START time, so a
+    // transaction opened before expiry and then delayed still passes the fence.
+    expect(steps).not.toContain("CURRENT_TIMESTAMP");
+    expect(outbox).not.toContain("CURRENT_TIMESTAMP");
   });
 
   it("claims with FOR UPDATE SKIP LOCKED", () => {

@@ -123,7 +123,7 @@ export async function claimMessages(input: {
        SELECT c.id
          FROM "offerproof"."outbox_messages" AS c
         WHERE c.state = 'pending'
-          AND c.available_at <= ${now}
+          AND c.available_at <= clock_timestamp()
         ORDER BY c.available_at ASC
         FOR UPDATE SKIP LOCKED
         LIMIT ${limit}
@@ -150,7 +150,14 @@ function messageFence(id: string, leaseToken: string, now: Date) {
     eq(outboxMessages.id, id),
     eq(outboxMessages.state, "sending"),
     eq(outboxMessages.leaseToken, leaseToken),
-    sql`${outboxMessages.leaseUntil} > CURRENT_TIMESTAMP`,
+    // clock_timestamp(), NOT CURRENT_TIMESTAMP.
+    //
+    // CURRENT_TIMESTAMP is TRANSACTION-START time in Postgres. A transaction that
+    // opens just before a lease expires and then blocks — on a lock, on a slow
+    // statement — still reads the old instant and passes the fence after the
+    // lease has actually lapsed. clock_timestamp() reads the wall clock at
+    // statement execution, which is the only reading that closes that window.
+    sql`${outboxMessages.leaseUntil} > clock_timestamp()`,
   );
 }
 
@@ -249,7 +256,7 @@ export async function reapExpiredMessageLeases(
   const rows = await db
     .update(outboxMessages)
     .set({ state: "pending", leaseToken: null, leaseUntil: null, availableAt: now })
-    .where(and(eq(outboxMessages.state, "sending"), sql`${outboxMessages.leaseUntil} <= ${now}`))
+    .where(and(eq(outboxMessages.state, "sending"), sql`${outboxMessages.leaseUntil} <= clock_timestamp()`))
     .returning({ id: outboxMessages.id });
   return rows.length;
 }

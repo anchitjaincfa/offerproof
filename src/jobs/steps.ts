@@ -77,7 +77,7 @@ export async function claimNextStep(input: {
        SELECT c.id
          FROM "offerproof"."research_steps" AS c
         WHERE c.state = 'ready'
-          AND c.available_at <= ${now}
+          AND c.available_at <= clock_timestamp()
         ORDER BY c.available_at ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1
@@ -131,7 +131,14 @@ function fenceWhere(stepId: string, leaseToken: string, _now?: Date) {
     // `lease_until > supplied_old_now` — and complete a step it no longer owns.
     // That is the zombie-completion window the fence exists to close, so the
     // comparison has to happen against the server's clock at execution time.
-    sql`${researchSteps.leaseUntil} > CURRENT_TIMESTAMP`,
+    // clock_timestamp(), NOT CURRENT_TIMESTAMP.
+    //
+    // CURRENT_TIMESTAMP is TRANSACTION-START time in Postgres. A transaction that
+    // opens just before a lease expires and then blocks — on a lock, on a slow
+    // statement — still reads the old instant and passes the fence after the
+    // lease has actually lapsed. clock_timestamp() reads the wall clock at
+    // statement execution, which is the only reading that closes that window.
+    sql`${researchSteps.leaseUntil} > clock_timestamp()`,
   );
 }
 
@@ -308,7 +315,7 @@ export async function reapExpiredLeases(input: { readonly now?: Date; readonly d
   const rows = await db
     .update(researchSteps)
     .set({ state: "ready", leaseToken: null, leaseUntil: null, workerId: null, availableAt: now })
-    .where(and(eq(researchSteps.state, "running"), sql`${researchSteps.leaseUntil} <= ${now}`))
+    .where(and(eq(researchSteps.state, "running"), sql`${researchSteps.leaseUntil} <= clock_timestamp()`))
     .returning({ id: researchSteps.id });
 
   return rows.length;
