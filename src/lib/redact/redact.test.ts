@@ -45,9 +45,21 @@ describe("redactText", () => {
   });
 
   it("truncates pathological strings", () => {
-    const out = redactText("a".repeat(50), { maxStringLength: 10 });
+    // The fixture must be text that SURVIVES redaction. A 50-char run of "a"
+    // matches the token pattern and collapses to "[redacted]" (10 chars), which
+    // is already under the cap — so nothing would be truncated and the marker
+    // would never appear. Prose exercises the actual truncation path.
+    const out = redactText("lorem ipsum dolor sit amet ".repeat(8), { maxStringLength: 10 });
     expect(out.length).toBeLessThan(30);
     expect(out).toContain("truncated");
+  });
+
+  it("bounds a pathological token run by redacting it, not by truncating", () => {
+    // Redaction is the stronger control here: the content is gone entirely,
+    // so the output is bounded without needing a truncation marker.
+    const out = redactText("a".repeat(50), { maxStringLength: 10 });
+    expect(out.length).toBeLessThan(30);
+    expect(out).not.toContain("aaaa");
   });
 });
 
