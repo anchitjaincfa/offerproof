@@ -1,4 +1,6 @@
 import type { Money } from "@/contracts/money";
+import type { MoneyWireV1 } from "@/contracts/wire";
+import { decodeMoney, isMoneyWire } from "@/contracts/wire";
 import type { ProvenanceClass } from "@/contracts/evidence";
 
 /** A quoted span rendered into prose, pointing at the passage it came from. */
@@ -15,13 +17,21 @@ export interface Quote {
 export interface RenderedNumber {
   readonly rendered: string;
   readonly calculationId: string;
-  /** Dot path into `Calculation.outputs`, e.g. "anchor" or "component.delta". */
+  /** Key into `Calculation.outputs`, e.g. "openingAnchorRecurring". */
   readonly outputPath: string;
 }
 
-export type CalcValue = Money | number | string | boolean;
+/**
+ * Money appears here in BOTH forms on purpose. A calculation record read back
+ * out of a JSON column arrives as `MoneyWireV1`; the same record still in
+ * memory is a `Money` with a bigint. Comparing a serialized amount against a
+ * formatted one as strings is exactly the bug the wire contract exists to
+ * prevent, so every consumer goes through `asMoney` and never touches the
+ * representation.
+ */
+export type CalcValue = Money | MoneyWireV1 | number | string | boolean;
 
-/** A named, replayable computation. Its outputs are what prose is allowed to cite. */
+/** A named, replayable computation. Its outputs are what prose may cite. */
 export interface Calculation {
   readonly id: string;
   readonly label: string;
@@ -51,6 +61,7 @@ export interface Claim {
   readonly provenance: ProvenanceClass;
 }
 
+/** In-memory Money (bigint micros), not the wire form. */
 export function isMoney(v: unknown): v is Money {
   return (
     typeof v === "object" &&
@@ -60,7 +71,17 @@ export function isMoney(v: unknown): v is Money {
   );
 }
 
-/** Resolve a dot path against a calculation's outputs. */
+/**
+ * Normalize either representation to in-memory Money, or null if the value is
+ * not money at all. Decoding is the only sanctioned way to read a wire amount.
+ */
+export function asMoney(v: unknown): Money | null {
+  if (isMoney(v)) return v;
+  if (isMoneyWire(v)) return decodeMoney(v);
+  return null;
+}
+
+/** Resolve an output key against a calculation's outputs. */
 export function resolveOutputPath(
   outputs: Readonly<Record<string, CalcValue>>,
   path: string,

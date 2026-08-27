@@ -1,7 +1,7 @@
 import type { Passage } from "@/contracts/evidence";
 import { formatUSD, toUnits } from "@/domain/money/money";
 import type { CalcValue, Calculation, Claim } from "./claim";
-import { isMoney, resolveOutputPath } from "./claim";
+import { asMoney, resolveOutputPath } from "./claim";
 
 export type NumberTraceFailureReason =
   | "unknown_calculation"
@@ -54,10 +54,14 @@ function withCommas(n: number): string {
 /** Every string form in which a calculation output is allowed to be rendered. */
 export function acceptedRenderings(value: CalcValue): readonly string[] {
   const out = new Set<string>();
-  if (isMoney(value)) {
-    const units = toUnits(value);
-    out.add(formatUSD(value));
-    out.add(formatUSD(value, { compact: true }));
+  // A calculation loaded from a JSON column carries MoneyWireV1; the same
+  // record in memory carries a bigint Money. `asMoney` collapses the two so a
+  // serialized amount is never string-compared against a formatted one.
+  const asMoneyValue = asMoney(value);
+  if (asMoneyValue) {
+    const units = toUnits(asMoneyValue);
+    out.add(formatUSD(asMoneyValue));
+    out.add(formatUSD(asMoneyValue, { compact: true }));
     out.add(withCommas(units));
     out.add(String(Math.round(units)));
     out.add(units.toFixed(2));
