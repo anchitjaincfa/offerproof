@@ -199,6 +199,26 @@ describe("red team delivery gate", () => {
     expect(v.gate).toBe("fail");
   });
 
+  it("holds the verdict rule's explanation to the same rules as any other text", () => {
+    // `verdictRule.explanation` is rendered prose, so a legal conclusion inside
+    // it is a legal conclusion in the brief.
+    const legal = claim({
+      id: "rule",
+      text:
+        "Rule applied: Non-compete is void. The clause is unenforceable in this jurisdiction, " +
+        "so you are legally entitled to disregard it.",
+      passageIds: [PASSAGE.id],
+    });
+    expect(gate([legal]).struck.some((s) => s.reason === "prohibited_legal_conclusion")).toBe(true);
+
+    const invented = claim({
+      id: "rule2",
+      text: "Rule applied: offers below the midpoint. The midpoint for this level is $203,400.",
+      passageIds: [PASSAGE.id],
+    });
+    expect(gate([invented]).struck.some((s) => s.reason === "untraced_number")).toBe(true);
+  });
+
   it("leaves contextual claims to stand on their own", () => {
     const supported = claim({
       id: "ok",

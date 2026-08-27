@@ -64,8 +64,8 @@ const POOL: readonly QuestionTemplate[] = [
     category: "equity",
     priority: 88,
     applies: (ctx) => ctx.offer.equity !== null && ctx.offer.equity.instrument !== "none",
-    text: "What is the vesting schedule, the cliff, and is the schedule even or backloaded?",
-    why: "A backloaded schedule moves real value out past the point most people leave.",
+    text: "What is the vesting schedule — the cliff, the cadence after it, and how much of the grant releases in each year?",
+    why: "Two grants with the same headline value vest very differently; a 10/20/30/40 schedule moves real value past the point most people leave.",
   },
   {
     id: "equity_refresh",

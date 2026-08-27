@@ -2,7 +2,13 @@ import type { StrategyDecision, Verdict } from "@/contracts/policy";
 import { formatUSD } from "@/domain/money/money";
 import type { Calculation, Claim, RenderedNumber } from "@/evidence/claim";
 import { asMoney } from "@/evidence/claim";
-import { ANCHOR_CALC_ID, DECISION_CALC_ID, POSTURE_CALC_ID } from "./calculations";
+import {
+  ANCHOR_CALC_ID,
+  DECISION_CALC_ID,
+  EVIDENCE_INTERVAL_CALC_ID,
+  POSTURE_CALC_ID,
+  VERDICT_RULE_CALC_ID,
+} from "./calculations";
 
 export interface NarrativeSection {
   readonly id: string;
@@ -71,14 +77,36 @@ export function buildVerdictNarrative(
   const policyName = read(DECISION_CALC_ID, "selectedPolicy");
   const policyVersion = read(DECISION_CALC_ID, "policyVersion");
 
+  // A verdict the product cannot NAME is a verdict it cannot defend, so the rule
+  // is rendered with the verdict rather than kept in an internal field.
+  const ruleName = read(VERDICT_RULE_CALC_ID, "ruleName");
+  const ruleExplanation = read(VERDICT_RULE_CALC_ID, "explanation");
+
   sections.push({
     id: "verdict",
     heading: VERDICT_HEADLINE[decision.verdict],
     materiality: "material",
     body:
       `${VERDICT_LEAD[decision.verdict]} Opening anchor on recurring cash: ${anchorText}. ` +
-      `Base salary to request: ${baseText}. Policy: ${policyName} (policy version ${policyVersion}).`,
+      `Base salary to request: ${baseText}. Policy: ${policyName} (policy version ${policyVersion}). ` +
+      `Rule applied: ${ruleName}. ${ruleExplanation}`,
   });
+
+  if (decision.evidenceInterval) {
+    sections.push({
+      id: "band",
+      heading: "The band this was reasoned against",
+      materiality: "material",
+      body:
+        // Spelled out rather than written as "25th"/"75th": a bare numeral in
+        // prose is indistinguishable from a quantity to the trace validator.
+        `Lower quartile ${read(EVIDENCE_INTERVAL_CALC_ID, "p25")}, ` +
+        `median ${read(EVIDENCE_INTERVAL_CALC_ID, "p50")}, ` +
+        `upper quartile ${read(EVIDENCE_INTERVAL_CALC_ID, "p75")}, ` +
+        `from ${read(EVIDENCE_INTERVAL_CALC_ID, "n")} observations ` +
+        `at a role-mapping confidence of ${read(EVIDENCE_INTERVAL_CALC_ID, "mappingConfidence")}.`,
+    });
+  }
 
   if (decision.componentRequests.length > 0) {
     const lines = decision.componentRequests.map((req) => {
@@ -86,7 +114,11 @@ export function buildVerdictNarrative(
       const ask = read(req.calculationId, "absoluteAsk");
       const delta = read(req.calculationId, "delta");
       const rationale = read(req.calculationId, "rationale");
-      return `- ${label}: ask ${ask} (an increase of ${delta}). ${rationale}`;
+      // The unit is stated alongside the figure. "Ask $196,000" is ambiguous
+      // between base salary and expected recurring cash; "$196,000 of base
+      // salary" is not.
+      const unitLabel = read(req.calculationId, "unitLabel");
+      return `- ${label}: ask ${ask} of ${unitLabel} (an increase of ${delta}). ${rationale}`;
     });
     sections.push({
       id: "components",

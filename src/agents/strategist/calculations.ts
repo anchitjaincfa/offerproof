@@ -1,9 +1,19 @@
-import type { StrategyDecision } from "@/contracts/policy";
+import type { RequestUnit, StrategyDecision } from "@/contracts/policy";
 import type { Calculation } from "@/evidence/claim";
 
 export const ANCHOR_CALC_ID = "strategy:anchor";
 export const POSTURE_CALC_ID = "strategy:posture";
 export const DECISION_CALC_ID = "strategy:decision";
+export const VERDICT_RULE_CALC_ID = "strategy:verdict_rule";
+export const EVIDENCE_INTERVAL_CALC_ID = "strategy:evidence_interval";
+
+/** How a request's amount should be described, given the unit it is denominated in. */
+export const UNIT_LABEL: Readonly<Record<RequestUnit, string>> = {
+  base_salary: "base salary",
+  recurring_cash: "expected recurring cash",
+  one_time_cash: "one-time cash",
+  equity_units: "equity units",
+};
 
 /**
  * Derive a calculation trace from the STRUCTURED decision.
@@ -57,6 +67,40 @@ export function deriveCalculations(
     });
   }
 
+  if (!byId.has(VERDICT_RULE_CALC_ID)) {
+    // The verdict rule's explanation is RENDERED TEXT, so it is subject to the
+    // same discipline as any other claim: recording it here makes every figure
+    // inside it traceable to the decision object rather than to the narrator.
+    byId.set(VERDICT_RULE_CALC_ID, {
+      id: VERDICT_RULE_CALC_ID,
+      label: "Named rule that produced the verdict",
+      policyVersion: decision.policyVersion,
+      inputs: { verdict: decision.verdict },
+      outputs: {
+        ruleId: decision.verdictRule.id,
+        ruleName: decision.verdictRule.name,
+        explanation: decision.verdictRule.explanation,
+      },
+    });
+  }
+
+  if (!byId.has(EVIDENCE_INTERVAL_CALC_ID) && decision.evidenceInterval) {
+    const band = decision.evidenceInterval;
+    byId.set(EVIDENCE_INTERVAL_CALC_ID, {
+      id: EVIDENCE_INTERVAL_CALC_ID,
+      label: "Market band the ask was reasoned against",
+      policyVersion: decision.policyVersion,
+      inputs: { sourceKeys: band.sourceKeys.join(", ") },
+      outputs: {
+        p25: band.p25,
+        p50: band.p50,
+        p75: band.p75,
+        n: band.n,
+        mappingConfidence: band.mappingConfidence,
+      },
+    });
+  }
+
   if (!byId.has(DECISION_CALC_ID)) {
     byId.set(DECISION_CALC_ID, {
       id: DECISION_CALC_ID,
@@ -86,8 +130,18 @@ export function deriveCalculations(
       id: req.calculationId,
       label: `${req.label} (${req.axis})`,
       policyVersion: decision.policyVersion,
-      inputs: { axis: req.axis },
-      outputs: { delta: req.delta, absoluteAsk: req.absoluteAsk, rationale: req.rationale, label: req.label },
+      inputs: { axis: req.axis, unit: req.unit },
+      outputs: {
+        delta: req.delta,
+        absoluteAsk: req.absoluteAsk,
+        rationale: req.rationale,
+        label: req.label,
+        // The UNIT travels with the value. An A-axis delta may be base salary
+        // or expected recurring cash, and rendering one as the other is the
+        // single easiest way to put a wrong number in front of a candidate.
+        unit: req.unit,
+        unitLabel: UNIT_LABEL[req.unit],
+      },
     });
   }
 

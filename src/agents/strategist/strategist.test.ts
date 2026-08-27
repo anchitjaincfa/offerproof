@@ -8,7 +8,11 @@ import {
   MISSING_POLICY_ENGINE_REASON,
   registerPolicyEngine,
 } from "@/agents/strategist/policyPort";
-import { ANCHOR_CALC_ID, DECISION_CALC_ID } from "@/agents/strategist/calculations";
+import {
+  ANCHOR_CALC_ID,
+  EVIDENCE_INTERVAL_CALC_ID,
+  VERDICT_RULE_CALC_ID,
+} from "@/agents/strategist/calculations";
 import { encodeStrategistData } from "@/agents/strategist/wire";
 import { hasModelKey, narrateWithModel } from "@/agents/strategist/llmNarration";
 import {
@@ -72,7 +76,20 @@ describe("strategist as reducer", () => {
       policyEngine: () => ({
         decision: SAMPLE_DECISION,
         calculations: [
-          { id: "calc:base", label: "engine base", policyVersion: "policy-2026.08.1", inputs: {}, outputs: { delta: SAMPLE_DECISION.componentRequests[0].delta, absoluteAsk: SAMPLE_DECISION.componentRequests[0].absoluteAsk, rationale: SAMPLE_DECISION.componentRequests[0].rationale, label: "Base salary" } },
+          {
+            id: "calc:base",
+            label: "engine base",
+            policyVersion: "policy-2026.08.1",
+            inputs: {},
+            outputs: {
+              delta: SAMPLE_DECISION.componentRequests[0].delta,
+              absoluteAsk: SAMPLE_DECISION.componentRequests[0].absoluteAsk,
+              rationale: SAMPLE_DECISION.componentRequests[0].rationale,
+              label: "Base salary",
+              unit: "base_salary",
+              unitLabel: "base salary",
+            },
+          },
         ],
       }),
     });
@@ -122,6 +139,42 @@ describe("strategist as reducer", () => {
     const verdict = outcome.data.narrative.sections.find((s) => s.id === "verdict");
     expect(verdict?.body).toContain("$216,000");
     expect(verdict?.body).toContain("$196,000");
+  });
+
+  it("names the rule that produced the verdict", () => {
+    const outcome = runStrategistAgent(input(), { policyEngine: samplePolicyEngine });
+    if (outcome.status !== "ok") throw new Error("expected ok");
+    const rule = outcome.data.calculations.find((c) => c.id === VERDICT_RULE_CALC_ID);
+    expect(rule?.outputs.ruleId).toBe(SAMPLE_DECISION.verdictRule.id);
+    const verdict = outcome.data.narrative.sections.find((s) => s.id === "verdict");
+    expect(verdict?.body).toContain(SAMPLE_DECISION.verdictRule.name);
+    expect(verdict?.body).toContain(SAMPLE_DECISION.verdictRule.explanation);
+  });
+
+  it("carries the market band the ask was reasoned against", () => {
+    const outcome = runStrategistAgent(input(), { policyEngine: samplePolicyEngine });
+    if (outcome.status !== "ok") throw new Error("expected ok");
+    const band = outcome.data.calculations.find((c) => c.id === EVIDENCE_INTERVAL_CALC_ID);
+    expect(band?.outputs.p50).toBe(SAMPLE_EVIDENCE.p50);
+    const section = outcome.data.narrative.sections.find((s) => s.id === "band");
+    expect(section?.body).toContain("$201,000");
+    expect(section?.body).toContain("46");
+  });
+
+  it("states the unit alongside every component figure", () => {
+    const outcome = runStrategistAgent(input(), { policyEngine: samplePolicyEngine });
+    if (outcome.status !== "ok") throw new Error("expected ok");
+    const components = outcome.data.narrative.sections.find((s) => s.id === "components");
+    expect(components?.body).toContain("$196,000 of base salary");
+    expect(components?.body).toContain("$35,000 of one-time cash");
+  });
+
+  it("omits the band section when the engine reasoned without one", () => {
+    const outcome = runStrategistAgent(input(), {
+      policyEngine: () => ({ ...SAMPLE_DECISION, evidenceInterval: null }),
+    });
+    if (outcome.status !== "ok") throw new Error("expected ok");
+    expect(outcome.data.narrative.sections.find((s) => s.id === "band")).toBeUndefined();
   });
 
   it("survives an engine that throws, without inventing a decision", () => {
