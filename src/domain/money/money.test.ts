@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  ZERO, money, add, sub, scale, max, min, atLeastZero, cmp, toUnits, formatUSD,
+  ZERO, money, add, sub, scale, divideBy, max, min, atLeastZero, cmp, toUnits, formatUSD,
 } from "./money";
 
 describe("money", () => {
@@ -27,12 +27,22 @@ describe("money", () => {
     expect(scale(money(-100), 0.5).micros).toBe(money(-50).micros);
   });
 
-  it("scales by the lambda values the policy actually uses", () => {
-    // gap / lambda is the opening improvement; verify no drift at our three lambdas.
+  it("divides by the lambda values the policy actually uses, without reciprocal drift", () => {
+    // The opening improvement is gap / lambda. Going through a reciprocal
+    // (gap * (1/0.35)) rounds first and leaks ~$0.002 into a $43K ask.
     const gap = money(15_000);
-    expect(toUnits(scale(gap, 1 / 0.5))).toBeCloseTo(30_000, 6);
-    expect(toUnits(scale(gap, 1 / 0.35))).toBeCloseTo(42_857.142857, 4);
-    expect(toUnits(scale(gap, 1 / 0.65))).toBeCloseTo(23_076.923077, 4);
+    expect(toUnits(divideBy(gap, 0.5))).toBeCloseTo(30_000, 6);
+    expect(toUnits(divideBy(gap, 0.35))).toBeCloseTo(42_857.142857, 5);
+    expect(toUnits(divideBy(gap, 0.65))).toBeCloseTo(23_076.923077, 5);
+  });
+
+  it("division is exact where it can be", () => {
+    expect(divideBy(money(100), 4).micros).toBe(money(25).micros);
+    expect(divideBy(money(-100), 4).micros).toBe(money(-25).micros);
+  });
+
+  it("rejects a zero divisor rather than returning Infinity", () => {
+    expect(() => divideBy(money(1), 0)).toThrow(/non-zero/);
   });
 
   it("orders and compares", () => {

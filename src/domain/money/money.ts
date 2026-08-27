@@ -32,7 +32,7 @@ export function sub(a: Money, b: Money): Money {
 /** Multiply by a real scalar with a single rounding step at the micro boundary. */
 export function scale(a: Money, factor: number): Money {
   if (!Number.isFinite(factor)) throw new RangeError("scale(): non-finite factor");
-  const SCALE = 1_000_000n;
+  const SCALE = 1_000_000_000_000n;
   const f = BigInt(Math.round(factor * Number(SCALE)));
   const product = a.micros * f;
   // Round half away from zero rather than truncating toward zero, so that
@@ -83,4 +83,25 @@ export function formatUSD(a: Money, opts: { compact?: boolean } = {}): string {
     currency: a.currency,
     maximumFractionDigits: 0,
   }).format(units);
+}
+
+/**
+ * Divide by a real divisor directly.
+ *
+ * The opening improvement is `gap / lambda`. Computing it as `gap * (1/lambda)`
+ * rounds the reciprocal first and leaks that error into the ask, so lambda math
+ * must use this, never `scale(gap, 1/lambda)`.
+ */
+export function divideBy(a: Money, divisor: number): Money {
+  if (!Number.isFinite(divisor) || divisor === 0) {
+    throw new RangeError("divideBy(): divisor must be finite and non-zero");
+  }
+  const SCALE = 1_000_000_000_000n;
+  const d = BigInt(Math.round(divisor * Number(SCALE)));
+  if (d === 0n) throw new RangeError("divideBy(): divisor underflowed to zero");
+  const numerator = a.micros * SCALE;
+  const half = d < 0n ? -d / 2n : d / 2n;
+  const rounded =
+    numerator >= 0n ? (numerator + half) / d : -((-numerator + half) / (d < 0n ? -d : d));
+  return { micros: rounded, currency: a.currency };
 }
