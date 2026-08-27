@@ -37,6 +37,18 @@ describe("normalizeOffer — recurring cash", () => {
     expect(n.recurringCash.micros).toBe(money(230_000).micros);
   });
 
+  it("parses a document-sourced amount exactly, never through a float", () => {
+    // A string is what comes off an offer letter, a form or the database. It must
+    // reach micros without ever being a Number.
+    const offer = makeOffer({
+      components: [component("base_salary", "212345.67"), component("signing_bonus", "40000.005")],
+    });
+    const n = normalizeOffer(offer, 0);
+    expect(n.baseSalary.micros).toBe(212_345_670_000n);
+    expect(n.oneTimeCash.micros).toBe(40_000_005_000n);
+    expect(n.recurringCash.micros).toBe(212_345_670_000n);
+  });
+
   it("rejects a nonsensical attainment prior rather than guessing", () => {
     expect(() => normalizeOffer(makeOffer(), Number.NaN)).toThrow(RangeError);
     expect(() => normalizeOffer(makeOffer(), -0.2)).toThrow(RangeError);

@@ -6,7 +6,8 @@ import type {
   Verdict,
 } from "@/contracts/policy";
 import { POLICY_VERSION } from "@/contracts/version";
-import { add, cmp, divideBy, formatUSD, scale, sub } from "@/domain/money/money";
+import { add, cmp, divideBy, formatUSD, sub } from "@/domain/money/money";
+import { timesCount } from "@/domain/quantity/count";
 import { type Allocation, allocate } from "./allocation";
 import { CALC, CONSTRAINT } from "./constraints";
 import {
@@ -126,12 +127,12 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
   // basis the normalizer already accepted. Never through an employer headline.
   const npv = evidence.equityNpvPerUnit;
   const counterEquityValue: Money | null = npv
-    ? scale(npv, askUnits)
+    ? timesCount(npv, askUnits)
     : offer.equityValueState === "computed"
       ? offer.equityValue
       : null;
   const offerEquityValue: Money | null = npv
-    ? scale(npv, offeredUnits)
+    ? timesCount(npv, offeredUnits)
     : offer.equityValueState === "computed"
       ? offer.equityValue
       : null;
@@ -241,7 +242,7 @@ export function decideStrategy(inputs: PolicyInputs): StrategyDecision {
       axis: "C_equity",
       label: `Equity units (${askUnits.toLocaleString("en-US")} total)`,
       delta: allocation.deltaCPool,
-      absoluteAsk: scale(npv, askUnits),
+      absoluteAsk: timesCount(npv, askUnits),
       rationale:
         `${allocation.deltaCUnits.toLocaleString("en-US")} additional units, converted at the labelled risk-adjusted ` +
         `NPV of ${formatUSD(npv)} per unit. Stated in units, because units are what a grant letter contains.`,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { encodeDeep } from "@/contracts/wire";
 import { money, toUnits } from "@/domain/money/money";
 import { normalizeOffer } from "@/domain/normalize/normalize";
 import { makeEquity, makeOffer } from "@/domain/normalize/fixtures";
@@ -90,7 +91,7 @@ describe("BREAK CASE (b): preferred-price equity plus a total-comp target", () =
     for (const r of decision.componentRequests) {
       expect(r.axis).not.toBe("C_equity");
     }
-    const serialized = JSON.stringify(decision, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+    const serialized = JSON.stringify(encodeDeep(decision));
     expect(serialized.includes("900000000000")).toBe(false);
   });
 

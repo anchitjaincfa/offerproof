@@ -1,7 +1,8 @@
 import { AXIS_OF, type Money } from "@/contracts/money";
 import type { EquityTerms, OfferComponent, ParsedOffer } from "@/contracts/offer";
 import type { NormalizedOffer } from "@/contracts/policy";
-import { ZERO, add, money, scale, toUnits } from "@/domain/money/money";
+import { add, money, moneyFromDecimal, scale, sum, toUnits } from "@/domain/money/money";
+import { timesCount } from "@/domain/quantity/count";
 
 /**
  * Extra basis the caller may have that the offer letter itself does not carry.
@@ -32,7 +33,7 @@ function sumAmounts(components: readonly OfferComponent[], predicate: (c: OfferC
   // Reduce in a fixed order over a filtered copy so that reordering the input
   // array cannot change the result. Money addition is exact, so the sum is
   // order-independent by construction; the copy just makes that explicit.
-  return components.filter(predicate).reduce<Money>((acc, c) => (c.amount ? add(acc, c.amount) : acc), ZERO);
+  return sum(components.filter(predicate).flatMap((c) => (c.amount ? [c.amount] : [])));
 }
 
 /** The NEW employer's target bonus percentage, expressed 0..1. */
@@ -74,7 +75,7 @@ function equityState(
       code: "equity_valued_on_409a",
       detail: "Valued on the supplied 409A / common fair value per share, not on the employer's headline number.",
     });
-    return { units, value: scale(opts.fourOhNineAPerShare, units), state: "computed" };
+    return { units, value: timesCount(opts.fourOhNineAPerShare, units), state: "computed" };
   }
 
   switch (equity.quotedBasis) {
@@ -180,9 +181,13 @@ export function normalizeOfferWithNotes(
 /** Convenience for tests and callers building offers by hand. */
 export function component(
   kind: OfferComponent["kind"],
-  units: number | null,
+  amount: number | string | null,
   percentOfBase: number | null = null,
   notes: string | null = null,
 ): OfferComponent {
-  return { kind, amount: units === null ? null : money(units), percentOfBase, notes };
+  // A string comes from a document, a form, an API or the DB, and must never
+  // cross a float on its way in — moneyFromDecimal parses it exactly.
+  const parsed =
+    amount === null ? null : typeof amount === "string" ? moneyFromDecimal(amount) : money(amount);
+  return { kind, amount: parsed, percentOfBase, notes };
 }

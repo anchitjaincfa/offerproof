@@ -1,6 +1,7 @@
 import type { Money } from "@/contracts/money";
 import { LAMBDA, type UserPreferences } from "@/contracts/policy";
 import { ZERO, add, atLeastZero, cmp, divideBy, min, scale, sub, toUnits } from "@/domain/money/money";
+import { timesCount } from "@/domain/quantity/count";
 import { CONSTRAINT } from "./constraints";
 import {
   type EmployerMechanics,
@@ -150,7 +151,7 @@ export function allocate(inputs: PolicyInputs): Allocation {
         }
       }
       deltaCUnits = Math.max(0, units);
-      deltaCPool = scale(npv, deltaCUnits);
+      deltaCPool = timesCount(npv, deltaCUnits);
       deltaCRecurringEquivalent = min(divideBy(deltaCPool, bridgeYears), residual);
       residual = sub(residual, deltaCRecurringEquivalent);
     }

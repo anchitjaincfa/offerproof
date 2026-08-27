@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { encodeDeep } from "@/contracts/wire";
 import type { Axis, Money } from "@/contracts/money";
 import type { PolicyName, StrategyDecision } from "@/contracts/policy";
-import { money, scale } from "@/domain/money/money";
+import { money } from "@/domain/money/money";
+import { timesCount } from "@/domain/quantity/count";
 import { allocate, allocatedRecurringTotal } from "./allocation";
 import { CONSTRAINT } from "./constraints";
 import { evidence, inputs, interval, normalized, prefs } from "./fixtures";
@@ -77,7 +79,7 @@ describe(`metamorphic invariants over ${GRID.length} deterministic scenarios`, (
       const askC = askByAxis(d, "C_equity");
       if (askC && s.evidence.equityNpvPerUnit) {
         expect(askC.micros).toBeGreaterThanOrEqual(
-          scale(s.evidence.equityNpvPerUnit, s.offer.equityUnits ?? 0).micros,
+          timesCount(s.evidence.equityNpvPerUnit, s.offer.equityUnits ?? 0).micros,
         );
       }
       for (const r of d.componentRequests) expect(r.delta.micros >= 0n).toBe(true);
@@ -148,8 +150,9 @@ describe(`metamorphic invariants over ${GRID.length} deterministic scenarios`, (
   });
 });
 
+/** Money holds a bigint, and JSON.stringify throws on those. encodeDeep is the contract. */
 function serialize(value: unknown): string {
-  return JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? `${v}n` : v));
+  return JSON.stringify(encodeDeep(value));
 }
 
 function monetaryShape(d: StrategyDecision) {
