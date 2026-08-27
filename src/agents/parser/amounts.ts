@@ -8,7 +8,8 @@
  * Everything else is left alone, because a wrong number is worse than no number.
  */
 
-import { money, scale, type Money } from "@/domain/money/money";
+import type { Money } from "@/contracts/money";
+import { moneyFromDecimal, scale } from "@/domain/money/money";
 import { after, before, span, type Span } from "./text";
 
 export type Periodicity =
@@ -136,15 +137,21 @@ export function findAmounts(text: string): AmountMatch[] {
     // The acceptance gate. Without one of these three signals it is just a number.
     if (!hadCurrencyMarker && suf === "" && !grouped) continue;
 
-    // A magnitude suffix with no currency marker is only money in a compensation
-    // context ("180k"); guard against "4k resolution"-style noise by requiring the
-    // number to be plausible once scaled.
-    const digits = Number(numRaw.replace(/,/g, ""));
-    if (!Number.isFinite(digits)) continue;
+    // The value is carried as an exact decimal STRING all the way into Money.
+    // Parsing to a float first would round a figure like 12,345,678.91 before it
+    // ever reached the bigint domain, which is the exact failure this codebase
+    // uses micros to avoid.
+    const plainDigits = numRaw.replace(/,/g, "");
+    if (!/^\d+(?:\.\d+)?$/.test(plainDigits)) continue;
 
-    const multiplier = magnitudeOf(suf);
-    const units = digits * multiplier;
-    if (!hadCurrencyMarker && !grouped && units < 1000) continue;
+    const decimalString = shiftDecimal(plainDigits, magnitudeShift(suf));
+
+    // A magnitude suffix with no currency marker is only money in a compensation
+    // context ("180k"); guard against "4k resolution"-style noise. The comparison
+    // is a plausibility gate only - the float never reaches the stored value.
+    const approxUnits = Number(decimalString);
+    if (!Number.isFinite(approxUnits)) continue;
+    if (!hadCurrencyMarker && !grouped && approxUnits < 1000) continue;
 
     const start = m.index + leadingWhitespace(m[0]);
     const end = m.index + m[0].length;
@@ -182,7 +189,7 @@ export function findAmounts(text: string): AmountMatch[] {
       }
     }
 
-    const value = money(units);
+    const value = moneyFromDecimal(decimalString);
     out.push({
       raw: text.slice(start, end),
       span: s,
@@ -206,11 +213,27 @@ export function annualize(value: Money, periodicity: Periodicity): Money | null 
   return factor === 1 ? value : scale(value, factor);
 }
 
-function magnitudeOf(suffix: string): number {
+/** Decimal places to shift left for a magnitude suffix: k = 3, m = 6. */
+function magnitudeShift(suffix: string): number {
   const s = suffix.toLowerCase();
-  if (s === "k" || s === "thousand") return 1000;
-  if (s === "m" || s === "million") return 1_000_000;
-  return 1;
+  if (s === "k" || s === "thousand") return 3;
+  if (s === "m" || s === "million") return 6;
+  return 0;
+}
+
+/**
+ * Multiply a decimal string by 10^places without going through a float.
+ * "180" x 10^3 -> "180000"; "1.5" x 10^6 -> "1500000"; "0.25" x 10^3 -> "250".
+ */
+export function shiftDecimal(decimal: string, places: number): string {
+  if (places === 0) return decimal;
+  const dot = decimal.indexOf(".");
+  const intPart = dot < 0 ? decimal : decimal.slice(0, dot);
+  const fracPart = dot < 0 ? "" : decimal.slice(dot + 1);
+  if (places >= fracPart.length) {
+    return intPart + fracPart + "0".repeat(places - fracPart.length);
+  }
+  return `${intPart}${fracPart.slice(0, places)}.${fracPart.slice(places)}`;
 }
 
 function leadingWhitespace(matched: string): number {
